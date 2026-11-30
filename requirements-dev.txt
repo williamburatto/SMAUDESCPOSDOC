@@ -1,0 +1,3 @@
+# Dependências de desenvolvimento (testes). Não são instaladas no Streamlit Cloud.
+-r requirements.txt
+pytest>=8.0
