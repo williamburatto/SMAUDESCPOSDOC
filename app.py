@@ -17,6 +17,7 @@ import os
 from PIL import Image
 from data_sc import CROP_PARAMS, get_sc_dataframe, calculate_potentials
 from mas_engine_v5 import MultiAgentSystemEngineSBCE
+from decarb_module import (FATOR_EMISSAO_REDE, COMBUSTIVEIS, PerfilIndustria, Premissas, plano_completo)
 
 
 # Idioma e Dicionário de Traduções (PT, EN, ES)
@@ -369,20 +370,25 @@ sbce_mode = st.sidebar.selectbox(
     index=1,
     help=_("sidebar_sbce_help")
 )
+aplicar_limiares = st.sidebar.checkbox(
+    "Aplicar limiares da Lei 15.042/2024 (cotas só acima de 25 mil tCO2e/ano)", value=True,
+    help="Desmarque para o modo ilustrativo, em que todas as indústrias simuladas pagam conformidade."
+)
 
 # Inicializa o motor multiagente com o modo SBCE ativo
 @st.cache_data
-def run_mas_engine(collect_rate, biomass_price, electricity_price, sbce_mode):
+def run_mas_engine(collect_rate, biomass_price, electricity_price, sbce_mode, aplicar_limiares=True):
     engine = MultiAgentSystemEngineSBCE(
         collect_rate=collect_rate,
         biomass_price=biomass_price,
         electricity_price=electricity_price,
-        sbce_mode=sbce_mode
+        sbce_mode=sbce_mode,
+        apply_legal_thresholds=aplicar_limiares
     )
     engine.run_simulation()
     return engine
 
-engine = run_mas_engine(collect_rate, biomass_price, electricity_price, sbce_mode)
+engine = run_mas_engine(collect_rate, biomass_price, electricity_price, sbce_mode, aplicar_limiares)
 df_plants, df_industries = engine.get_summary_df()
 # Média residencial considerada: 166 kWh/mês = ~2.0 MWh/ano por residência
 df_plants["Residências Abastecidas (Média/ano)"] = df_plants["Eletricidade (MWh)"] / 2.0
@@ -1471,7 +1477,8 @@ with tab_sbce:
             collect_rate=collect_rate, 
             biomass_price=biomass_price, 
             electricity_price=electricity_price, 
-            sbce_mode=m
+            sbce_mode=m,
+            apply_legal_thresholds=aplicar_limiares
         )
         sim_engine.run_simulation()
         p_df, i_df = sim_engine.get_summary_df()
@@ -1591,7 +1598,7 @@ with tab_advantages:
     custo_compliance_conv = emissoes_usuario * 180.0
     custo_total_conv = custo_energia_conv + custo_compliance_conv
     
-    co2_evitado_grid = demanda_usuario * 0.1
+    co2_evitado_grid = demanda_usuario * FATOR_EMISSAO_REDE
     co2_restante = max(0.0, emissoes_usuario - co2_evitado_grid)
     
     custo_energia_renov = demanda_usuario * electricity_price
@@ -1721,7 +1728,7 @@ with tab_financing:
     economia_juros_anual = custo_juros_com - custo_juros_sust
     
     capacidade_estimada_t = (capex_financiado / 2500000.0) * 10000.0
-    co2_evitado_estimado = capacidade_estimada_t * 0.2160 + (capacidade_estimada_t * 0.9548 * 0.1)
+    co2_evitado_estimado = capacidade_estimada_t * 0.2160 + (capacidade_estimada_t * 0.9548 * FATOR_EMISSAO_REDE)
     
     with col_f2:
         st.markdown(f"### 📊 Relatório Financeiro e Ambiental: **{linha_selecionada}**")
@@ -2167,7 +2174,7 @@ with tab_pyrolysis:
     calculated_elec = escala_t * yield_elec
     
     carbon_removed_t = calculated_biochar * 2.1604
-    carbon_displaced_t = calculated_elec * 0.1
+    carbon_displaced_t = calculated_elec * FATOR_EMISSAO_REDE
     net_carbon_sequestration_t = carbon_removed_t + carbon_displaced_t
     
     calc_opex = (calculated_capex * 0.07) + (escala_t * biomass_price)
@@ -2239,72 +2246,170 @@ with tab_pyrolysis:
 
 
 with tab_calculator:
-    st.header("🏭 Verificação de Descarbonização Individual para Sua Indústria")
+    st.header("🏭 Plano de Descarbonização para Sua Indústria")
     st.markdown("""
-    Se você representa uma indústria em Santa Catarina, utilize esta interface para verificar a viabilidade técnica e financeira 
-    de descarbonizar seus processos com base no reator de pirólise mais próximo.
+    Informe o consumo de energia da sua planta. A ferramenta monta o inventário de **Escopo 1 e 2**,
+    avalia medidas de redução com custo por tonelada e prazo, e propõe um **roteiro de 36 meses**.
+    A compensação com créditos de remoção (biocarvão) aparece **separada** da redução própria e cobre apenas o residual.
+    O saldo das usinas de pirólise já desconta o que foi contratado pelas indústrias do sistema multiagente.
     """)
-    
-    col_ind1, col_ind2 = st.columns(2)
+
+    col_ind1, col_ind2 = st.columns([1, 2])
     with col_ind1:
-        st.subheader("📋 Dados da Sua Indústria")
-        ind_name = st.text_input("Nome da Indústria", "Whirlpool Joinville Plant")
-        ind_city = st.selectbox("Cidade da Sua Operação", df_sc["municipio"].tolist(), index=4) # default Joinville
-        
+        st.subheader("📋 Dados da planta")
+        ind_name = st.text_input("Nome da indústria", "Minha Indústria")
+        municipios = df_sc["municipio"].tolist()
+        ind_city = st.selectbox("Município da operação", municipios,
+                                index=municipios.index("Joinville") if "Joinville" in municipios else 0)
         city_coords = df_sc[df_sc["municipio"] == ind_city].iloc[0]
-        ind_lat, ind_lon = city_coords["lat"], city_coords["lon"]
-        
-        energy_demand = st.number_input("Demanda de Energia Elétrica Anual (MWh/ano)", min_value=500, max_value=100000, value=8000, step=500)
-        co2_emissions = st.number_input("Emissões Anuais de Escopo 1 e 2 (tCO2eq/ano)", min_value=100, max_value=50000, value=2500, step=100)
-        btn_calc = st.button("🚀 Executar Pareamento Multiagente")
-        
+
+        energy_demand = st.number_input("Eletricidade (MWh/ano)", min_value=0.0, value=8000.0, step=500.0)
+        preco_elet_atual = st.number_input("Preço atual da eletricidade (R$/MWh)", min_value=0.0, value=680.0, step=10.0)
+
+        st.markdown("**Combustíveis de processo (por ano)**")
+        consumo_comb = {}
+        padroes = {"Gás natural (m³)": 1_500_000.0}
+        for nome_c in COMBUSTIVEIS:
+            consumo_comb[nome_c] = st.number_input(nome_c, min_value=0.0, value=padroes.get(nome_c, 0.0),
+                                                   step=1000.0 if "(t)" not in nome_c else 10.0, key=f"comb_{nome_c}")
+        diesel_l = st.number_input("Diesel da frota própria (L/ano)", min_value=0.0, value=50_000.0, step=5000.0)
+        processo_t = st.number_input("Emissões de processo, não energéticas (tCO2e/ano)", min_value=0.0, value=0.0, step=100.0,
+                                     help="Ex.: descarbonatação de argila/calcário em cerâmica e vidro.")
+
+        st.markdown("**Perfil de temperatura do calor de processo (%)**")
+        f_baixa = st.slider("Baixa (< 100 °C): lavagem, secagem, água quente", 0, 100, 40)
+        f_media = (st.slider("Média (100–400 °C): vapor, estufas, cura", 0, 100 - f_baixa, min(40, 100 - f_baixa))
+                   if f_baixa < 100 else 0)
+        f_alta = 100 - f_baixa - f_media
+        st.caption(f"Alta (> 400 °C): fornos e fusão — {f_alta}%")
+
+        with st.expander("⚙️ Premissas (editáveis)"):
+            fator_rede = st.number_input("Fator de emissão do SIN (tCO2/MWh, MCTI)", min_value=0.0, value=FATOR_EMISSAO_REDE,
+                                         step=0.001, format="%.4f")
+            precos_c = {nome_c: st.number_input(f"Preço — {nome_c} (R$)", min_value=0.0, value=d["preco"], key=f"preco_{nome_c}")
+                        for nome_c, d in COMBUSTIVEIS.items()}
+            taxa = st.number_input("Taxa de desconto (% a.a.)", min_value=0.0, value=12.0, step=0.5) / 100
+            vida = st.number_input("Vida útil dos equipamentos (anos)", min_value=1, value=15, step=1)
+            ganho_ef = st.slider("Ganho de eficiência térmica (%)", 0, 30, 10) / 100
+            cop = st.number_input("COP da bomba de calor", min_value=1.0, value=3.0, step=0.1)
+            preco_bio = st.number_input("Preço da biomassa (R$/GJ)", min_value=0.0, value=25.0)
+            preco_pir = st.number_input("Preço do syngas/bio-óleo (R$/GJ)", min_value=0.0, value=60.0)
+            dist_max = st.number_input("Distância máxima para combustível de pirólise (km)", min_value=0.0, value=200.0)
+            premio_hvo = st.number_input("Sobrepreço do HVO sobre o diesel (R$/L)", min_value=0.0, value=2.0)
+            limite_crve = st.slider("Limite de uso de créditos (CRVE) na conciliação SBCE (%) — hipótese", 0, 100, 15) / 100
+
+    perfil = PerfilIndustria(
+        nome=ind_name, lat=float(city_coords["lat"]), lon=float(city_coords["lon"]),
+        eletricidade_mwh=energy_demand, preco_eletricidade=preco_elet_atual,
+        combustiveis=consumo_comb, diesel_frota_l=diesel_l, emissoes_processo_t=processo_t,
+        frac_baixa=f_baixa / 100, frac_media=f_media / 100, frac_alta=f_alta / 100,
+    )
+    premissas = Premissas(
+        fator_rede=fator_rede, precos_combustiveis=precos_c, taxa_desconto=taxa, vida_util_anos=int(vida),
+        ganho_eficiencia=ganho_ef, cop_bomba_calor=cop, preco_biomassa_gj=preco_bio,
+        preco_combustivel_pirolise_gj=preco_pir, distancia_max_combustivel_km=dist_max, premio_hvo_l=premio_hvo,
+        preco_eletricidade_pirolise=electricity_price, preco_credito_remocao=carbon_price_display,
+        preco_cota_sbce=engine.auction_price if engine.auction_price > 0 else 100.0,
+        fracao_alocacao_gratuita={"Alocação Gratuita": 0.9, "Leilão por Consignação": 0.5}.get(sbce_mode, 0.0),
+        limite_uso_crve=limite_crve,
+    )
+    plano = plano_completo(perfil, premissas, engine.plants)
+    inv = plano["inventario"]
+
     with col_ind2:
-        st.subheader("🎯 Resultado do Pareamento Computacional")
-        if btn_calc or ind_name:
-            sorted_plants = sorted(
-                engine.plants, 
-                key=lambda p: ((ind_lat - p.lat)**2 + (ind_lon - p.lon)**2)**0.5
-            )
-            nearest_plant = sorted_plants[0]
-            dist_plant = ((ind_lat - nearest_plant.lat)**2 + (ind_lon - nearest_plant.lon)**2)**0.5 * 110 # km
-            
-            original_cost = energy_demand * 680.0
-            
-            purchased_elec = min(energy_demand, nearest_plant.electricity_generated_mwh)
-            purchased_credits = min(co2_emissions, nearest_plant.co2_captured_t)
-            
-            decarbonization_achieved = (purchased_elec * 0.1) + purchased_credits
-            decarb_pct = min(100.0, (decarbonization_achieved / co2_emissions) * 100)
-            
-            new_cost = (purchased_elec * electricity_price) + ((energy_demand - purchased_elec) * 680.0)
-            credits_cost = purchased_credits * carbon_price_display
-            
-            # Cálculo de conformidade individual para o SBCE do usuário
-            unabated_co2 = max(0.0, co2_emissions - decarbonization_achieved)
-            if sbce_mode == "Alocação Gratuita":
-                free_quotas = co2_emissions * 0.90
-                uncovered = max(0.0, unabated_co2 - free_quotas)
-                compliance_cost = uncovered * 150.0
-            elif sbce_mode == "Leilão por Consignação":
-                free_quotas = co2_emissions * 0.50
-                uncovered = max(0.0, unabated_co2 - free_quotas)
-                compliance_cost = (uncovered * 100.0) * (1.0 - 0.50)
-            else:
-                free_quotas = 0.0
-                uncovered = unabated_co2
-                compliance_cost = uncovered * 180.0
-                
-            savings = (original_cost + (co2_emissions * 0.1 * 300.0)) - (new_cost + credits_cost + compliance_cost)
-            
-            st.markdown(f"**Usinas Compatíveis Próximas:**")
-            st.write(f"📍 Usina mais próxima identificada: **{nearest_plant.name}** ({nearest_plant.municipality})")
-            st.write(f"🗺️ Distância estimada de transporte/linha: **{dist_plant:.1f} km**")
-            
-            st.metric(label="Descarbonização Viável Obtida", value=f"{decarb_pct:.1f}%", delta=f"{decarbonization_achieved:,.1f} tCO2eq/ano")
-            st.metric(label="Economia Líquida Sob {0}".format(sbce_mode), value=f"R$ {savings:,.2f} /ano")
-            st.write(f"- Custo de Aquisição de Eletricidade: **R$ {new_cost:,.2f}/ano**")
-            st.write(f"- Custo dos Créditos de Biocarvão (Carbon): **R$ {credits_cost:,.2f}/ano**")
-            st.write(f"- Custos de Conformidade do SBCE: **R$ {compliance_cost:,.2f}/ano**")
+        st.subheader(f"📊 Resultado — {ind_name}")
+        if inv["total_t"] <= 0:
+            st.info("Informe ao menos um consumo de energia para gerar o plano.")
+        else:
+            reducao = plano["abatimento_total_t"]
+            comp = plano["compensacao"]
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Emissões atuais", f"{inv['total_t']:,.0f} tCO2e/ano")
+            m2.metric("Redução própria", f"{reducao / inv['total_t']:.0%}", f"-{reducao:,.0f} tCO2e/ano", delta_color="inverse")
+            m3.metric("Residual", f"{plano['residual_t']:,.0f} tCO2e/ano")
+            m4.metric("Compensação disponível", f"{comp['creditos_comprados_t']:,.0f} tCO2e",
+                      help="Créditos de remoção (biocarvão) ainda não vendidos pelas usinas.")
+
+            st.markdown(f"**Enquadramento no SBCE:** {plano['sbce']['enquadramento']} "
+                        f"— Escopo 1 estacionário: {inv['escopo1_estacionario_t']:,.0f} tCO2e/ano.")
+            st.caption("O SBCE regula emissões diretas de instalações e fontes; o Escopo 2 não entra na conciliação. "
+                       "Calendário (art. 50): regulamentação em 2025–2026, instrumentos de relato em 2027, "
+                       "somente monitoramento e relato em 2028–2029, implementação plena depois.")
+
+            st.markdown("#### 🧾 Inventário")
+            df_inv = pd.DataFrame(inv["linhas"])
+            df_inv["Participação"] = df_inv["tCO2e/ano"] / inv["total_t"]
+            st.dataframe(df_inv.style.format({"Energia (GJ/ano)": "{:,.0f}", "tCO2e/ano": "{:,.1f}", "Participação": "{:.0%}"}),
+                         use_container_width=True, hide_index=True)
+
+            if plano["medidas"]:
+                st.markdown("#### 📉 Curva de custo marginal de abatimento (MACC)")
+                df_m = pd.DataFrame(plano["medidas"]).drop(columns=["_red_e1_est"])
+                df_macc = df_m[df_m["Abatimento (tCO2e/ano)"] > 0].sort_values("Custo (R$/tCO2e)").reset_index(drop=True)
+                larguras = df_macc["Abatimento (tCO2e/ano)"]
+                inicio = larguras.cumsum() - larguras
+                fig_macc = go.Figure(go.Bar(
+                    x=inicio + larguras / 2, y=df_macc["Custo (R$/tCO2e)"], width=larguras,
+                    marker_color=["#2e7d32" if c < 0 else "#f9a825" for c in df_macc["Custo (R$/tCO2e)"]],
+                    marker_line_color="white", marker_line_width=1,
+                    customdata=df_macc[["Medida", "Abatimento (tCO2e/ano)", "Prazo (meses)"]],
+                    hovertemplate="<b>%{customdata[0]}</b><br>%{y:,.0f} R$/tCO2e<br>%{customdata[1]:,.0f} tCO2e/ano"
+                                  "<br>Prazo: %{customdata[2]} meses<extra></extra>",
+                ))
+                fig_macc.update_layout(xaxis_title="Abatimento acumulado (tCO2e/ano)", yaxis_title="Custo (R$/tCO2e)",
+                                       height=380, margin=dict(t=20, b=40), showlegend=False)
+                st.plotly_chart(fig_macc, use_container_width=True)
+                st.caption("Barras verdes têm custo negativo: a economia de combustível paga o investimento ao longo da vida útil.")
+
+                st.markdown("#### 🗓️ Roteiro de implantação")
+                df_f = pd.DataFrame(plano["fases"]).drop(columns=["_red_e1_est", "Escopo"])
+                st.dataframe(df_f.style.format({
+                    "Abatimento (tCO2e/ano)": "{:,.0f}", "CAPEX (R$)": "R$ {:,.0f}", "Δ OPEX (R$/ano)": "R$ {:,.0f}",
+                    "Custo anualizado (R$/ano)": "R$ {:,.0f}", "Custo (R$/tCO2e)": "{:,.0f}"}),
+                    use_container_width=True, hide_index=True)
+
+                df_traj = pd.DataFrame(plano["trajetoria"])
+                fig_traj = px.line(df_traj, x="Mês", y=["Sem ação", "Com roteiro"], line_shape="hv",
+                                   labels={"value": "tCO2e/ano", "variable": ""},
+                                   color_discrete_map={"Sem ação": "#9e9e9e", "Com roteiro": "#2e7d32"})
+                fig_traj.update_layout(height=320, margin=dict(t=20, b=40), legend=dict(orientation="h", y=1.1))
+                st.plotly_chart(fig_traj, use_container_width=True)
+
+                capex_total = df_m["CAPEX (R$)"].sum()
+                opex_total = df_m["Δ OPEX (R$/ano)"].sum()
+                c1, c2 = st.columns(2)
+                c1.metric("CAPEX total do roteiro", f"R$ {capex_total:,.0f}")
+                c2.metric("Variação de custo operacional", f"R$ {opex_total:,.0f}/ano",
+                          help="Negativo = economia anual (combustível evitado menos novos insumos).")
+                if plano["eletricidade_extra_mwh"] > 0:
+                    st.caption(f"A eletrificação acrescenta {plano['eletricidade_extra_mwh']:,.0f} MWh/ano, já incluídos nas medidas de eletricidade renovável.")
+
+            st.markdown("#### 🌱 Compensação do residual (separada da redução)")
+            st.write(f"Residual após o roteiro: **{comp['residual_t']:,.0f} tCO2e/ano**. "
+                     f"Créditos de remoção disponíveis nas usinas: **{comp['creditos_disponiveis_t']:,.0f} tCO2e**. "
+                     f"Compra sugerida: **{comp['creditos_comprados_t']:,.0f} tCO2e** a R$ {premissas.preco_credito_remocao:,.0f}/t "
+                     f"(**R$ {comp['custo_r']:,.0f}/ano**).")
+            if comp["nao_coberto_t"] > 0:
+                st.warning(f"{comp['nao_coberto_t']:,.0f} tCO2e/ano ficam sem cobertura pelas usinas simuladas.")
+
+            sb = plano["sbce"]
+            if sb["aplicavel"]:
+                st.markdown("#### ⚖️ Cenário de conformidade SBCE (após implementação plena)")
+                s1, s2 = st.columns(2)
+                s1.metric("Custo de cotas sem ação", f"R$ {sb['sem_acao_r']:,.0f}/ano")
+                s2.metric("Custo de cotas com roteiro", f"R$ {sb['com_roteiro_r']:,.0f}/ano",
+                          f"R$ {sb['com_roteiro_r'] - sb['sem_acao_r']:,.0f}", delta_color="inverse")
+                st.caption(f"Hipóteses: modo {sbce_mode}, cotas gratuitas de {sb['cotas_gratuitas_t']:,.0f} tCO2e, "
+                           f"preço de R$ {premissas.preco_cota_sbce:,.0f}/cota. Os parâmetros reais dependem do Plano Nacional de Alocação.")
+
+            st.markdown("#### 🏭 Usinas de pirólise — saldo disponível")
+            df_u = pd.DataFrame(plano["usinas"])
+            st.dataframe(df_u.rename(columns={
+                "usina": "Usina", "municipio": "Município", "distancia_km": "Distância rodoviária (km)",
+                "eletricidade_disp_mwh": "Eletricidade disponível (MWh/ano)",
+                "creditos_remocao_disp_t": "Créditos de remoção disponíveis (tCO2e)",
+                "combustivel_equiv_gj": "Equivalente em syngas/bio-óleo (GJ/ano)"}).style.format(precision=0, thousands="."),
+                use_container_width=True, hide_index=True)
 
 
 # ==================== ABA 7: GROUNDING CIENTÍFICO ====================

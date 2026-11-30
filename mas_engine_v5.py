@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import pandas as pd
 from data_sc import CROP_PARAMS, get_sc_dataframe, calculate_potentials
+from decarb_module import FATOR_EMISSAO_REDE, LIMIAR_CONFORMIDADE_SBCE, haversine_km
 
 class BiomassProducerAgent:
     """Agent representing agricultural cooperatives or farmers generating biomass residues."""
@@ -56,7 +57,10 @@ class PyrolysisPlantAgent:
         self.processed_biomass_t = 0.0
         self.electricity_generated_mwh = 0.0
         self.biochar_generated_t = 0.0
-        self.co2_captured_t = 0.0
+        self.co2_captured_t = 0.0        # remoção estável via biocarvão (crédito de remoção)
+        self.co2_avoided_grid_t = 0.0    # emissão evitada na rede (redução, NÃO é remoção)
+        self.electricity_sold_mwh = 0.0  # já contratado por indústrias
+        self.credits_sold_t = 0.0        # créditos de remoção já vendidos
         
         # Preços de venda de produtos da usina
         self.electricity_price = 550.0  # R$/MWh
@@ -81,6 +85,8 @@ class PyrolysisPlantAgent:
         self.electricity_generated_mwh = 0.0
         self.biochar_generated_t = 0.0
         self.co2_captured_t = 0.0
+        self.electricity_sold_mwh = 0.0
+        self.credits_sold_t = 0.0
         
         for crop, prop in crop_mix_proportions.items():
             if prop <= 0: continue
@@ -98,14 +104,15 @@ class PyrolysisPlantAgent:
             # 3. CO2 sequestrado no solo (Sequestro Estável)
             self.co2_captured_t += biochar * params["carbon_content"] * (44.0 / 12.0)
             
-        # Adiciona a descarbonização extra da substituição de energia do grid fóssil
-        self.co2_captured_t += self.electricity_generated_mwh * 0.1
+        # Emissão evitada na rede: contabilizada à parte. Somá-la aos créditos de remoção
+        # fazia a mesma tonelada ser vendida como crédito E abatida pela indústria compradora.
+        self.co2_avoided_grid_t = self.electricity_generated_mwh * FATOR_EMISSAO_REDE
 
     def calculate_finances(self, biomass_purchase_cost):
         """Calcula receitas, lucro líquido anual e tempo de retorno do investimento (Payback)."""
         self.opex_variable = biomass_purchase_cost
         self.revenue_electricity = self.electricity_generated_mwh * self.electricity_price
-        self.revenue_carbon = self.co2_captured_t * self.carbon_credit_price
+        self.revenue_carbon = self.co2_captured_t * self.carbon_credit_price  # só remoções
         self.total_revenue = self.revenue_electricity + self.revenue_carbon
         
         total_opex = self.opex_fixed + self.opex_variable
@@ -135,8 +142,10 @@ class IndustryAgent:
         self.purchased_carbon_credits_t = 0.0
         self.new_energy_cost = 0.0
         self.carbon_credits_cost = 0.0
-        self.total_decarbonization_achieved_t = 0.0
-        self.decarbonization_pct = 0.0
+        self.total_decarbonization_achieved_t = 0.0  # redução própria (Escopo 2 evitado)
+        self.offsets_t = 0.0                          # compensação via créditos de remoção
+        self.decarbonization_pct = 0.0                # só redução própria
+        self.neutralization_pct = 0.0                 # redução + compensação
         self.financial_savings = 0.0
         
         # Variáveis exclusivas do SBCE
@@ -147,95 +156,84 @@ class IndustryAgent:
         self.penalty_paid = 0.0
         self.total_compliance_cost = 0.0
 
-    def calculate_sbce_compliance(self, sbce_mode, auction_price, return_coeff, penalty_price=300.0):
-        """Calcula os custos de conformidade da indústria com as regras do SBCE."""
-        # Se as emissões não abatidas superarem o alvo legal, há necessidade de adquirir quotas no leilão ou pagar multa
-        unabated_co2 = max(0.0, self.co2_emissions_target_t - self.total_decarbonization_achieved_t)
-        
+    def _sbce_cost(self, unabated_co2, sbce_mode, auction_price, return_coeff, penalty_price, apply_thresholds):
+        """Custo de conformidade para um nível de emissões não abatidas."""
+        r = {"free": 0.0, "bought": 0.0, "auction": 0.0, "refund": 0.0, "penalty": 0.0}
+        # Lei 15.042/2024, art. 30: conciliação de cotas só acima de 25 mil tCO2e/ano
+        if apply_thresholds and self.co2_emissions_target_t <= LIMIAR_CONFORMIDADE_SBCE:
+            return r
         if sbce_mode == "Alocação Gratuita":
-            # Alta parcela de quotas gratuitas (ex: 90% das emissões obrigatórias cobertas)
-            self.free_quotas_allocated = self.co2_emissions_target_t * 0.90
-            uncovered_co2 = max(0.0, unabated_co2 - self.free_quotas_allocated)
-            # Sem leilões obrigatórios, o resto é pago como multa direta leve ou comprado como offset
-            self.quotas_bought_in_auction = 0.0
-            self.auction_cost = 0.0
-            self.refund_received = 0.0
-            self.penalty_paid = uncovered_co2 * penalty_price * 0.5 # Multa reduzida na fase gratuita
-
+            r["free"] = self.co2_emissions_target_t * 0.90
+            uncovered = max(0.0, unabated_co2 - r["free"])
+            r["penalty"] = uncovered * penalty_price * 0.5
         elif sbce_mode == "Leilão por Consignação":
-            # 50% gratuito, 50% precisa ser comprado em leilão
-            self.free_quotas_allocated = self.co2_emissions_target_t * 0.50
-            uncovered_co2 = max(0.0, unabated_co2 - self.free_quotas_allocated)
-            self.quotas_bought_in_auction = uncovered_co2
-            
-            # Custo bruto do leilão
-            self.auction_cost = self.quotas_bought_in_auction * auction_price
-            # Retorno de parte da receita para fomento sustentável (conforme o artigo de Guo et al.)
-            self.refund_received = self.auction_cost * return_coeff
-            self.penalty_paid = 0.0
-
+            r["free"] = self.co2_emissions_target_t * 0.50
+            r["bought"] = max(0.0, unabated_co2 - r["free"])
+            r["auction"] = r["bought"] * auction_price
+            r["refund"] = r["auction"] * return_coeff
         elif sbce_mode == "Leilão Tradicional":
-            # 100% precisa ser adquirido em leilão regulado (fase de neutralidade madura)
-            self.free_quotas_allocated = 0.0
-            self.quotas_bought_in_auction = unabated_co2
-            self.auction_cost = self.quotas_bought_in_auction * auction_price
-            self.refund_received = 0.0 # Sem reembolso para a indústria
-            
-            # Se ultrapassar o limite sem comprar créditos, paga multa pesada
-            self.penalty_paid = 0.0 
+            r["bought"] = unabated_co2
+            r["auction"] = r["bought"] * auction_price
+        return r
 
-        # Custo total de conformidade sob o SBCE
+    def calculate_sbce_compliance(self, sbce_mode, auction_price, return_coeff, penalty_price=300.0,
+                                  apply_thresholds=True):
+        """Calcula os custos de conformidade da indústria com as regras do SBCE."""
+        unabated_co2 = max(0.0, self.co2_emissions_target_t - self.total_decarbonization_achieved_t - self.offsets_t)
+        r = self._sbce_cost(unabated_co2, sbce_mode, auction_price, return_coeff, penalty_price, apply_thresholds)
+        self.free_quotas_allocated = r["free"]
+        self.quotas_bought_in_auction = r["bought"]
+        self.auction_cost = r["auction"]
+        self.refund_received = r["refund"]
+        self.penalty_paid = r["penalty"]
         self.total_compliance_cost = self.auction_cost - self.refund_received + self.penalty_paid
-        
-        # Ajusta a economia financeira líquida considerando o novo custo de conformidade do SBCE
-        original_compliance_cost = self.co2_emissions_target_t * 0.10 * penalty_price # Linha de base sem SBCE ativo
-        # A economia líquida total é a economia de energia menos a variação dos custos de carbono
+
+        # Contrafactual coerente: mesma regra, sem contratos (antes era um termo arbitrário target*0,1*300)
+        r0 = self._sbce_cost(self.co2_emissions_target_t, sbce_mode, auction_price, return_coeff, penalty_price,
+                             apply_thresholds)
+        original_compliance_cost = r0["auction"] - r0["refund"] + r0["penalty"]
         total_new_cost = self.new_energy_cost + self.carbon_credits_cost + self.total_compliance_cost
         self.financial_savings = (self.original_energy_cost + original_compliance_cost) - total_new_cost
 
     def contract_with_plants(self, plants, electricity_price, carbon_price):
-        """Negocia com as usinas de pirólise para comprar energia e créditos de carbono."""
-        sorted_plants = sorted(
-            plants, 
-            key=lambda p: ((self.lat - p.lat)**2 + (self.lon - p.lon)**2)**0.5
-        )
-        
+        """Negocia com as usinas de pirólise: primeiro eletricidade (redução de Escopo 2),
+        depois créditos de remoção apenas para o residual. Desconta o que cada usina já vendeu."""
+        sorted_plants = sorted(plants, key=lambda p: haversine_km(self.lat, self.lon, p.lat, p.lon))
+
         remaining_demand = self.energy_demand_mwh
-        remaining_co2_target = self.co2_emissions_target_t
-        
         self.contracted_electricity_mwh = 0.0
         self.purchased_carbon_credits_t = 0.0
-        self.new_energy_cost = 0.0
-        self.carbon_credits_cost = 0.0
-        self.total_decarbonization_achieved_t = 0.0
-        
-        for plant in sorted_plants:
-            if remaining_demand <= 0 and remaining_co2_target <= 0:
-                break
-                
-            # 1. Contrato de Eletricidade
-            available_electricity = plant.electricity_generated_mwh
-            if available_electricity > 0 and remaining_demand > 0:
-                purchased_elec = min(remaining_demand, available_electricity)
-                self.contracted_electricity_mwh += purchased_elec
-                remaining_demand -= purchased_elec
-                self.total_decarbonization_achieved_t += purchased_elec * 0.1
-                
-            # 2. Compra de Créditos de Carbono (Biocarvão sequestrado)
-            available_co2_credits = plant.co2_captured_t
-            if available_co2_credits > 0 and remaining_co2_target > 0:
-                purchased_credits = min(remaining_co2_target, available_co2_credits)
-                self.purchased_carbon_credits_t += purchased_credits
-                remaining_co2_target -= purchased_credits
-                self.total_decarbonization_achieved_t += purchased_credits
 
-        # Atualiza custos de energia
+        for plant in sorted_plants:
+            if remaining_demand <= 0:
+                break
+            available = max(0.0, plant.electricity_generated_mwh - plant.electricity_sold_mwh)
+            q = min(remaining_demand, available)
+            if q > 0:
+                plant.electricity_sold_mwh += q
+                self.contracted_electricity_mwh += q
+                remaining_demand -= q
+        self.total_decarbonization_achieved_t = self.contracted_electricity_mwh * FATOR_EMISSAO_REDE
+
+        residual = max(0.0, self.co2_emissions_target_t - self.total_decarbonization_achieved_t)
+        for plant in sorted_plants:
+            if residual <= 0:
+                break
+            available = max(0.0, plant.co2_captured_t - plant.credits_sold_t)
+            q = min(residual, available)
+            if q > 0:
+                plant.credits_sold_t += q
+                self.purchased_carbon_credits_t += q
+                residual -= q
+        self.offsets_t = self.purchased_carbon_credits_t
+
         self.new_energy_cost = self.contracted_electricity_mwh * electricity_price
         self.new_energy_cost += (self.energy_demand_mwh - self.contracted_electricity_mwh) * 680.0
         self.carbon_credits_cost = self.purchased_carbon_credits_t * carbon_price
-        
-        self.decarbonization_pct = (self.total_decarbonization_achieved_t / self.co2_emissions_target_t) * 100 if self.co2_emissions_target_t > 0 else 100.0
-        self.decarbonization_pct = min(100.0, self.decarbonization_pct)
+
+        t = self.co2_emissions_target_t
+        self.decarbonization_pct = min(100.0, self.total_decarbonization_achieved_t / t * 100) if t > 0 else 100.0
+        self.neutralization_pct = min(100.0, (self.total_decarbonization_achieved_t + self.offsets_t) / t * 100) if t > 0 else 100.0
 
 
 class MultiAgentSystemEngineSBCEMAS:
@@ -244,8 +242,10 @@ class MultiAgentSystemEngineSBCEMAS:
 
 class MultiAgentSystemEngineSBCE:
     """Engine that coordinates agent generation, interaction, and multi-market optimization under the SBCE framework."""
-    def __init__(self, collect_rate=0.20, biomass_price=150.0, electricity_price=550.0, sbce_mode="Leilão por Consignação"):
+    def __init__(self, collect_rate=0.20, biomass_price=150.0, electricity_price=550.0, sbce_mode="Leilão por Consignação",
+                 apply_legal_thresholds=True):
         self.collect_rate = collect_rate
+        self.apply_legal_thresholds = apply_legal_thresholds
         self.biomass_price = biomass_price
         self.electricity_price = electricity_price
         self.sbce_mode = sbce_mode
@@ -328,7 +328,7 @@ class MultiAgentSystemEngineSBCE:
         for plant in self.plants:
             sorted_producers = sorted(
                 self.producers,
-                key=lambda p_agt: ((plant.lat - p_agt.lat)**2 + (plant.lon - p_agt.lon)**2)**0.5
+                key=lambda p_agt: haversine_km(plant.lat, plant.lon, p_agt.lat, p_agt.lon)
             )
             
             purchased_biomass = 0.0
@@ -365,7 +365,8 @@ class MultiAgentSystemEngineSBCE:
         for ind in self.industries:
             ind.contract_with_plants(self.plants, self.electricity_price, self.carbon_price)
             # Passo 4: Calcula a conformidade e custos regulatórios do SBCE
-            ind.calculate_sbce_compliance(self.sbce_mode, self.auction_price, self.return_coeff)
+            ind.calculate_sbce_compliance(self.sbce_mode, self.auction_price, self.return_coeff,
+                                          apply_thresholds=self.apply_legal_thresholds)
 
     def get_summary_df(self):
         plant_results = []
@@ -376,6 +377,7 @@ class MultiAgentSystemEngineSBCE:
                 "Biomassa Processada (t)": p.processed_biomass_t,
                 "Eletricidade (MWh)": p.electricity_generated_mwh,
                 "Créditos Carbono (tCO2eq)": p.co2_captured_t,
+                "Emissão Evitada na Rede (tCO2eq)": p.co2_avoided_grid_t,
                 "Investimento CAPEX": p.capex,
                 "Lucro Líquido (R$/ano)": p.net_profit,
                 "Payback (Anos)": p.payback_years if p.payback_years != float('inf') else "Inviável"
@@ -389,8 +391,10 @@ class MultiAgentSystemEngineSBCE:
                 "Demanda (MWh)": i.energy_demand_mwh,
                 "Meta CO2 (tCO2)": i.co2_emissions_target_t,
                 "Eletricidade Contratada (MWh)": i.contracted_electricity_mwh,
+                "Redução Própria (tCO2eq)": i.total_decarbonization_achieved_t,
                 "Créditos Comprados (tCO2eq)": i.purchased_carbon_credits_t,
                 "Descarbonização (%)": i.decarbonization_pct,
+                "Neutralização (%)": i.neutralization_pct,
                 "Custos SBCE (R$)": i.total_compliance_cost,
                 "Reembolso SBCE (R$)": i.refund_received,
                 "Economia Financeira Líquida (R$/ano)": i.financial_savings
