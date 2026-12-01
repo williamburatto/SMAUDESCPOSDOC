@@ -25,6 +25,11 @@ from portfolio_opt import RestricoesPortfolio, otimizar as otimizar_portfolio, g
 from perfil_industria import (perfil_do_setor, ler_arquivo, planilha_modelo, exportar_json,
                               CHAVES as CHAVES_PERFIL, CAMPOS as CAMPOS_PERFIL)
 from carbon_removal import SETORES, DadosRemocao, PESOS_PADRAO, avaliar_rotas, portfolio_remocao
+from dmrv import (PARAMETROS, FONTES, FPERM_POR_TEMPERATURA, novo_registro, verificar_cadeia, exportar_livro,
+                  importar_livro, importar_tabela, importar_clp, calcular, controle_qualidade, dados_exemplo,
+                  relatorio_verificador)
+from funding import Projeto, avaliar_fontes, estrutura_capital, teaser_html
+from datetime import date
 from decarb_module import custo_conformidade_sbce, CO2_POR_T_BIOCARVAO, FPERM_BIOCARVAO
 from market_sim import ParametrosMercado, clusters_padrao, simular as simular_mercados, POLOS
 
@@ -65,6 +70,8 @@ T_dict = {
         "tab_consortium": "🤝 Consórcio Indústria-Cooperativa",
         "tab_calculator": "🏭 Calculadora Industrial",
         "tab_removal": "🪨 Remoção de Carbono",
+        "tab_dmrv": "📡 dMRV",
+        "tab_funding": "💼 Financiamento e Investidores",
         "tab_markets": "🌐 Mercados Regionais",
         "tab_articles": "📚 Grounding Científico (Artigos)",
         "map_base_sc_label": "Selecione o Mapa Base de SC",
@@ -107,6 +114,8 @@ T_dict = {
         "tab_consortium": "🤝 Industry-Cooperative Consortium",
         "tab_calculator": "🏭 Industrial Calculator",
         "tab_removal": "🪨 Carbon Removal",
+        "tab_dmrv": "📡 dMRV",
+        "tab_funding": "💼 Funding & Investors",
         "tab_markets": "🌐 Regional Markets",
         "tab_articles": "📚 Scientific Grounding (Papers)",
         "map_base_sc_label": "Select SC Base Map",
@@ -149,6 +158,8 @@ T_dict = {
         "tab_consortium": "🤝 Consorcio Industria-Cooperativa",
         "tab_calculator": "🏭 Calculadora Industrial",
         "tab_removal": "🪨 Remoción de Carbono",
+        "tab_dmrv": "📡 dMRV",
+        "tab_funding": "💼 Financiamiento e Inversores",
         "tab_markets": "🌐 Mercados Regionales",
         "tab_articles": "📚 Grounding Científico (Artículos)",
         "map_base_sc_label": "Seleccione el Mapa Base de SC",
@@ -349,9 +360,9 @@ def _fonte_imagem(arquivos_locais, url):
     return url
 
 
-src_udesc = _fonte_imagem(["assets/udesc_joinville.png"], MARCA_UDESC_URL)
-src_ppgeel = _fonte_imagem(["assets/ppgeel_logo.png"], MARCA_PPGEEL_URL)
-img_bandeira_sc = _fonte_imagem(["assets/bandeira_sc.png"], SC_FLAG_BASE64)  # bandeira oficial; SVG como reserva
+src_udesc = _fonte_imagem(["assets/udesc_joinville.png", "udesc_joinville.png"], MARCA_UDESC_URL)
+src_ppgeel = _fonte_imagem(["assets/ppgeel_logo.png", "ppgeel_logo.png"], MARCA_PPGEEL_URL)
+img_bandeira_sc = _fonte_imagem(["assets/bandeira_sc.png", "bandeira_sc.png"], SC_FLAG_BASE64)  # bandeira oficial; SVG como reserva
 
 st.markdown(f"""
 <div style="display:flex; flex-wrap:wrap; align-items:center; gap:28px; padding:8px 0 12px 0;
@@ -440,7 +451,7 @@ df_sc_potentials = calculate_potentials(df_sc, collect_rate=collect_rate)
 
 # Layout de Abas principais (Multilingue)
 (tab_dashboard, tab_mapping, tab_historical, tab_siting, tab_logistics, tab_mas, 
- tab_sbce, tab_advantages, tab_financing, tab_consortium, tab_pyrolysis, tab_calculator, tab_removal, tab_markets,
+ tab_sbce, tab_advantages, tab_financing, tab_consortium, tab_pyrolysis, tab_calculator, tab_removal, tab_dmrv, tab_funding, tab_markets,
  tab_articles) = st.tabs([
     _("tab_dashboard"), 
     _("tab_mapping"), 
@@ -455,6 +466,8 @@ df_sc_potentials = calculate_potentials(df_sc, collect_rate=collect_rate)
     _("tab_pyrolysis"),
     _("tab_calculator"), 
     _("tab_removal"),
+    _("tab_dmrv"),
+    _("tab_funding"),
     _("tab_markets"),
     _("tab_articles")
 ])
@@ -2426,6 +2439,7 @@ with tab_calculator:
     )
     plano = plano_completo(perfil, premissas, engine.plants)
     inv = plano["inventario"]
+    portfolio_escolhido, res_port, pacote = None, {}, None   # preenchidos abaixo quando há plano
 
     with col_ind2:
         st.subheader(f"📊 Resultado — {ind_name}")
@@ -2760,6 +2774,217 @@ with tab_removal:
                "brasileiro (FS, 2025); bio-óleo com meta abaixo de US$ 200/t; mineralização de escória cerca de 369 €/t "
                "(estudo técnico-econômico de 2026). Potenciais de intemperismo e mineralização são ordens de grandeza: "
                "confirme com medição de campo. Edite os pesos para refletir as prioridades da empresa.")
+
+
+with tab_dmrv:
+    st.header("📡 dMRV — Medir, Relatar e Verificar o que foi Realizado")
+    st.markdown("""
+    O plano diz o que **deveria** acontecer; aqui a empresa registra o que **aconteceu**, mês a mês, com a evidência de
+    cada número (fatura, medidor, CLP, laudo). Cada registro guarda o **hash SHA-256 do arquivo** e é **encadeado ao
+    anterior**: qualquer alteração posterior é detectada. O resultado é comparado com a linha de base e com o plano, e
+    sai um relatório pronto para o verificador independente.
+    """)
+    st.session_state.setdefault("dmrv_livro", [])
+    livro = st.session_state["dmrv_livro"]
+
+    with st.expander("⚙️ Configuração do monitoramento", expanded=not livro):
+        dm1, dm2, dm3 = st.columns(3)
+        dm_inicio = dm1.text_input("Mês de início do plano (AAAA-MM)", value=f"{date.today().year}-01", key="dm_inicio")
+        dm_prod = dm2.number_input("Produção do ano-base (t de produto/ano)", min_value=0.0, value=0.0, step=1000.0,
+                                   key="dm_prod", help="Com produção, a linha de base é ajustada pela intensidade (tCO2e/t).")
+        dm_temp = dm3.selectbox("Temperatura da pirólise (permanência do biocarvão)", list(FPERM_POR_TEMPERATURA), index=1,
+                                key="dm_temp")
+        dm_resp = st.text_input("Responsável pelos registros", value=st.session_state.get("ind_name", ""), key="dm_resp")
+    fperm_dm = FPERM_POR_TEMPERATURA[dm_temp]
+
+    ent1, ent2 = st.columns([1.3, 1])
+    with ent1:
+        with st.form("dmrv_form", clear_on_submit=True):
+            st.markdown("**➕ Novo registro**")
+            f1, f2 = st.columns(2)
+            reg_per = f1.text_input("Período (AAAA-MM)", value=date.today().strftime("%Y-%m"))
+            reg_par = f2.selectbox("Parâmetro", list(PARAMETROS))
+            f3, f4 = st.columns(2)
+            reg_val = f3.number_input("Valor", min_value=0.0, step=1.0)
+            reg_fonte = f4.selectbox("Fonte", FONTES[:-1])
+            reg_arq = st.file_uploader("Evidência (fatura, laudo, export do medidor)", key="dm_evid")
+            if st.form_submit_button("Registrar"):
+                try:
+                    pd.Period(reg_per, freq="M")
+                    novo_registro(livro, reg_per, reg_par, reg_val, reg_fonte,
+                                  reg_arq.name if reg_arq else "", reg_arq.getvalue() if reg_arq else None, dm_resp)
+                    st.success(f"Registrado: {reg_par} = {reg_val:,.2f} em {reg_per}.")
+                except Exception as exc:
+                    st.error(f"Registro não aceito: {exc}")
+    with ent2:
+        st.markdown("**📥 Importar dados**")
+        arq_tab = st.file_uploader("Planilha de registros (colunas: periodo, parametro, valor, fonte)",
+                                   type=["csv", "xlsx"], key="dm_tab")
+        if arq_tab is not None and st.button("Importar planilha", key="dm_bt_tab"):
+            av = importar_tabela(livro, arq_tab.name, arq_tab.getvalue(), dm_resp)
+            st.info(f"Importação concluída. {len(av)} linha(s) ignorada(s).")
+        arq_clp = st.file_uploader("Export do CLP/supervisório (timestamp, tag, valor)", type=["csv"], key="dm_clp")
+        mapa = st.data_editor(pd.DataFrame({"tag": ["FT101"], "parametro": ["Gás natural (m³)"]}), num_rows="dynamic",
+                              key="dm_mapa", use_container_width=True,
+                              column_config={"parametro": st.column_config.SelectboxColumn(options=list(PARAMETROS))})
+        if arq_clp is not None and st.button("Importar do CLP", key="dm_bt_clp"):
+            av = importar_clp(livro, arq_clp.getvalue(), dict(zip(mapa["tag"].astype(str), mapa["parametro"])), dm_resp)
+            for a in av:
+                st.warning(a)
+        arq_livro = st.file_uploader("Livro de registros salvo (.json)", type=["json"], key="dm_livro_up")
+        if arq_livro is not None and st.button("Carregar livro", key="dm_bt_livro"):
+            novo, ok_l, idx_l = importar_livro(arq_livro.getvalue())
+            st.session_state["dmrv_livro"] = novo
+            livro = novo
+            (st.success if ok_l else st.error)("Cadeia íntegra." if ok_l else f"Cadeia quebrada no registro {idx_l + 1}.")
+        if st.button("Gerar 12 meses de exemplo (demonstração)", key="dm_exemplo"):
+            traj_ex = (portfolio_escolhido and res_port.get("abatimento_mensal")) or [0.0] * 40
+            dados_exemplo(livro, dm_inicio, 12, perfil, traj_ex, dm_prod / 12 if dm_prod else 0.0)
+            st.info("Registros de exemplo criados (fonte marcada como demonstração).")
+
+    if not livro:
+        st.info("Nenhum registro ainda. Registre o primeiro mês, importe as faturas ou gere dados de exemplo.")
+    else:
+        traj_plano = res_port["abatimento_mensal"] if portfolio_escolhido else [
+            sum(m["Abatimento (tCO2e/ano)"] for m in plano["medidas"] if m["Prazo (meses)"] <= k) for k in range(61)]
+        resultado_dm = calcular(livro, premissas.fator_rede, inv["total_t"], dm_prod, fperm_dm, traj_plano, dm_inicio)
+        esperados = ([n for n, q in perfil.combustiveis.items() if q > 0]
+                     + (["Eletricidade da rede (MWh)"] if perfil.eletricidade_mwh > 0 else [])
+                     + (["Diesel B15 da frota (L)"] if perfil.diesel_frota_l > 0 else [])
+                     + (["Produção (t de produto)"] if dm_prod > 0 else []))
+        qc_dm = controle_qualidade(livro, esperados)
+        cadeia_ok, _ = verificar_cadeia(livro)
+        st.session_state["dmrv_resumo"] = {"periodos": len(resultado_dm), "cadeia_ok": cadeia_ok,
+                                           "reducao_t": float(resultado_dm["Redução realizada (tCO2e)"].sum())}
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Meses monitorados", len(resultado_dm))
+        k2.metric("Redução realizada", f"{resultado_dm['Redução realizada (tCO2e)'].sum():,.0f} tCO2e")
+        if "Redução prevista no plano (tCO2e)" in resultado_dm:
+            prev = resultado_dm["Redução prevista no plano (tCO2e)"].sum()
+            k3.metric("Realizado vs. plano", f"{resultado_dm['Redução realizada (tCO2e)'].sum() / prev:.0%}" if prev > 0 else "—")
+        k4.metric("Cadeia de evidências", "Íntegra" if cadeia_ok else "QUEBRADA",
+                  f"{(qc_dm['Gravidade'] != 'Crítico').sum()} alerta(s)" if not qc_dm.empty else "sem alertas",
+                  delta_color="off")
+
+        fig_dm = go.Figure()
+        fig_dm.add_bar(x=resultado_dm["Período"], y=resultado_dm["Emissões realizadas (tCO2e)"], name="Emissões realizadas",
+                       marker_color="#546e7a")
+        fig_dm.add_scatter(x=resultado_dm["Período"], y=resultado_dm["Linha de base ajustada (tCO2e)"], name="Linha de base",
+                           mode="lines", line=dict(color="#9e9e9e", dash="dash"))
+        if "Redução prevista no plano (tCO2e)" in resultado_dm:
+            fig_dm.add_scatter(x=resultado_dm["Período"],
+                               y=resultado_dm["Linha de base ajustada (tCO2e)"] - resultado_dm["Redução prevista no plano (tCO2e)"],
+                               name="Meta do plano", mode="lines+markers", line=dict(color="#2e7d32"))
+        fig_dm.update_layout(height=340, margin=dict(t=20, b=30), yaxis_title="tCO2e/mês", legend=dict(orientation="h", y=1.12))
+        st.plotly_chart(fig_dm, use_container_width=True)
+
+        st.dataframe(resultado_dm.style.format({c: "{:,.1f}" for c in resultado_dm.columns if c != "Período"}),
+                     use_container_width=True, hide_index=True)
+        if not qc_dm.empty:
+            with st.expander(f"🔎 Controle de qualidade — {len(qc_dm)} item(ns)", expanded=not cadeia_ok):
+                st.dataframe(qc_dm, use_container_width=True, hide_index=True)
+        with st.expander(f"📒 Livro de registros ({len(livro)})"):
+            st.dataframe(pd.DataFrame(livro)[["periodo", "parametro", "valor", "unidade", "fonte", "evidencia_nome",
+                                              "registrado_em", "hash"]], use_container_width=True, hide_index=True)
+        b1, b2, b3 = st.columns(3)
+        nome_emp = st.session_state.get("ind_name", "empresa")
+        b1.download_button("💾 Salvar livro de registros (.json)", data=exportar_livro(livro, nome_emp),
+                           file_name="dmrv_livro.json", mime="application/json", use_container_width=True)
+        b2.download_button("📄 Relatório para o verificador (HTML → PDF)",
+                           data=relatorio_verificador(nome_emp, resultado_dm, qc_dm, livro, fperm_dm,
+                                                      premissas.fator_rede).encode("utf-8"),
+                           file_name="dmrv_relatorio_verificador.html", mime="text/html", use_container_width=True)
+        if b3.button("🗑️ Limpar registros da sessão", use_container_width=True, key="dm_limpar"):
+            st.session_state["dmrv_livro"] = []
+            st.rerun()
+    st.caption("Os arquivos de evidência não saem do seu computador: o app guarda só o nome e o hash, que o verificador "
+               "confere com o original. Na versão completa, o livro fica em banco de dados com usuários e leitura "
+               "automática de medidores (Modbus/MQTT) e CLPs.")
+
+
+with tab_funding:
+    st.header("💼 Financiamento e Investidores")
+    st.markdown("""
+    Cruza o seu plano (medidas, CAPEX, retorno), as remoções que a empresa pode vender e o status do dMRV com as
+    principais fontes de financiamento e investimento para descarbonização industrial no Brasil. Mostra a aderência de
+    cada fonte, o que falta para acessá-la e uma estrutura de capital sugerida, e gera um teaser para investidores.
+    """)
+    st.warning("Condições de crédito e editais mudam: confirme sempre no site oficial de cada instituição. "
+               "Este módulo não é oferta de crédito nem recomendação de investimento.")
+
+    medidas_fin = portfolio_escolhido if portfolio_escolhido else plano["medidas"]
+    capex_med = {}
+    for m in medidas_fin:
+        capex_med[m["Medida"]] = capex_med.get(m["Medida"], 0.0) + m["CAPEX (R$)"]
+    reducao_fin = sum(m["Abatimento (tCO2e/ano)"] for m in medidas_fin)
+    plano_rem_df = globals().get("plano_rem")
+    remocao_fin = 0.0
+    if plano_rem_df is not None and not plano_rem_df.empty:
+        remocao_fin = float(plano_rem_df[~plano_rem_df["Rota"].str.startswith("Não coberto")]["Remoção (tCO2/ano)"].sum())
+    pacote_atual = globals().get("pacote")
+    ind_fin_atual = pacote_atual["indicadores"] if pacote_atual else {}
+
+    fi1, fi2, fi3 = st.columns(3)
+    with fi1:
+        rob = st.number_input("Receita operacional bruta da empresa (R$/ano)", min_value=0.0, value=300e6,
+                              step=10e6, key="fin_rob")
+        fracao_pd = st.slider("Parte do projeto que é P&D (%)", 0, 50, 10, key="fin_pd") / 100
+    with fi2:
+        tem_inov = st.checkbox("O projeto tem desenvolvimento tecnológico com risco", value=True, key="fin_inov")
+        tem_ict = st.checkbox("Há (ou haverá) parceria com Unidade Embrapii/ICT", value=True, key="fin_ict")
+        usar_esco = st.checkbox("Considerar ESCO para eficiência e bomba de calor", value=False, key="fin_esco")
+    with fi3:
+        taxa_prop = st.number_input("Custo do capital próprio (% a.a.)", min_value=0.0, value=15.0, step=0.5, key="fin_ke") / 100
+        preco_rem = st.number_input("Preço da remoção para pré-venda (R$/tCO2)", min_value=0.0, value=700.0, step=50.0,
+                                    key="fin_prem")
+        anos_pv = st.slider("Anos de remoção vendidos antecipadamente", 1, 10, 3, key="fin_anospv")
+    dm_res = st.session_state.get("dmrv_resumo", {})
+    proj = Projeto(empresa=st.session_state.get("ind_name", "Empresa"), capex_total=sum(capex_med.values()),
+                   capex_por_medida=capex_med, reducao_t_ano=reducao_fin, remocao_t_ano=remocao_fin, rob_anual=rob,
+                   em_sc=True, tem_inovacao=tem_inov, tem_parceria_ict=tem_ict,
+                   dmrv_ativo=bool(dm_res.get("periodos")) and bool(dm_res.get("cadeia_ok")), fracao_pd=fracao_pd,
+                   vpl=ind_fin_atual.get("vpl_projeto"), tir=ind_fin_atual.get("tir_projeto"),
+                   payback=ind_fin_atual.get("payback_anos"))
+    st.caption(f"Base: {'portfólio ótimo' if portfolio_escolhido else 'todas as medidas do plano'} — CAPEX de "
+               f"R$ {proj.capex_total:,.0f}, redução de {proj.reducao_t_ano:,.0f} tCO2e/ano, "
+               f"remoção vendável de {proj.remocao_t_ano:,.0f} tCO2/ano, dMRV {'ativo' if proj.dmrv_ativo else 'não iniciado'}.")
+
+    fontes_av = avaliar_fontes(proj)
+    df_f = pd.DataFrame(fontes_av).drop(columns=["_custo"])
+    fig_f = px.bar(df_f.iloc[::-1], x="Aderência (0–100)", y="Fonte", color="Tipo", orientation="h",
+                   color_discrete_sequence=px.colors.qualitative.Safe)
+    fig_f.update_layout(height=460, margin=dict(t=10, b=30, l=10), legend=dict(orientation="h", y=-0.15))
+    st.plotly_chart(fig_f, use_container_width=True)
+    st.dataframe(df_f[["Fonte", "Tipo", "Aderência (0–100)", "Por que combina", "O que falta", "Condições conhecidas",
+                       "Restrições", "Link oficial"]].style.format({"Aderência (0–100)": "{:.0f}"}),
+                 use_container_width=True, hide_index=True,
+                 column_config={"Link oficial": st.column_config.LinkColumn("Link oficial")})
+
+    st.markdown("#### 🧱 Estrutura de capital sugerida")
+    cap = estrutura_capital(proj, taxa_prop, preco_rem, anos_pv, 0.5, usar_esco)
+    df_cap = pd.DataFrame(cap["faixas"])
+    if not df_cap.empty and proj.capex_total > 0:
+        fig_cap2 = px.bar(df_cap, x="Valor (R$)", y=["Estrutura"] * len(df_cap), color="Fonte", orientation="h",
+                          text=df_cap["Participação"].map(lambda v: f"{v:.0%}"))
+        fig_cap2.update_layout(height=170, margin=dict(t=10, b=10), yaxis_title="", barmode="stack",
+                               legend=dict(orientation="h", y=-0.6))
+        st.plotly_chart(fig_cap2, use_container_width=True)
+        st.dataframe(df_cap.style.format({"Valor (R$)": "R$ {:,.0f}", "Participação": "{:.0%}",
+                                          "Custo anual indicativo": "{:.1%}"}), use_container_width=True, hide_index=True)
+        st.metric("Custo médio ponderado indicativo", f"{cap['custo_medio_ponderado']:.1%} a.a.")
+        st.caption("Ordem de preenchimento: não reembolsável para a parte de P&D → pré-venda de remoções (metade do volume "
+                   "dos anos escolhidos) → ESCO (se marcado) → crédito Fundo Clima até 80% do restante → capital próprio.")
+    else:
+        st.info("Monte o plano na calculadora para gerar a estrutura de capital.")
+
+    st.markdown("#### 📨 Material para investidores e financiadores")
+    contato_fin = st.text_input("Contato no teaser", value="William Gouvea Buratto · william.buratto@sc.senai.br",
+                                key="fin_contato")
+    st.download_button("📄 Teaser de uma página (HTML → PDF)",
+                       data=teaser_html(proj, fontes_av, cap, dm_res, contato_fin).encode("utf-8"),
+                       file_name="teaser_investidores.html", mime="text/html")
+    st.caption("Para a conversa com o banco, anexe também o pacote de financiamento (aba Calculadora) e o relatório do dMRV.")
 
 
 with tab_markets:

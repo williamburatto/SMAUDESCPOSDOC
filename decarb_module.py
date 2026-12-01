@@ -29,6 +29,11 @@ LIMIAR_RELATO_SBCE = 10_000.0     # tCO2e/ano — monitoramento e relato (art. 3
 LIMIAR_CONFORMIDADE_SBCE = 25_000.0  # tCO2e/ano — também conciliação (art. 30, II)
 ETA_ELETRICA_PIROLISE = 0.25      # mesma eficiência elétrica usada em data_sc.CROP_PARAMS
 ETA_COMBUSTIVEL_PIROLISE = 0.60   # fração da energia da biomassa entregue como syngas + bio-óleo
+# Permanência do biocarvão: fração do carbono que permanece após 100 anos (IPCC 2019 Refinement,
+# vol. 4, cap. 2, apêndice 4, tabela 4Ap.2): 0,89 (> 600 °C), 0,80 (450–600 °C), 0,65 (350–450 °C).
+FPERM_BIOCARVAO = 0.80
+TEOR_CARBONO_BIOCARVAO = 0.5892   # medido no relatório do pós-doutorado (data_sc.CROP_PARAMS)
+CO2_POR_T_BIOCARVAO = TEOR_CARBONO_BIOCARVAO * 44 / 12 * FPERM_BIOCARVAO   # ≈ 1,728 tCO2/t
 
 # Combustíveis: PCI (GJ/unidade), fator de emissão (tCO2/GJ, IPCC 2006), preço padrão (R$/unidade)
 COMBUSTIVEIS = {
@@ -272,6 +277,8 @@ def avaliar_medidas(perfil: PerfilIndustria, prem: Premissas, usinas: list[dict]
                                "Combustível drop-in, sem troca de veículos"))
 
     # 6. Eletricidade (Escopo 2, abordagem de escolha de compra)
+    # A demanda base é coberta primeiro; o acréscimo da bomba de calor ("extra") vem depois.
+    # Os campos _mwh_base/_mwh_extra permitem ao otimizador de portfólio ligar as duas medidas.
     demanda = perfil.eletricidade_mwh + elec_extra
     restante = demanda
     contratado, fontes = 0.0, []
@@ -284,13 +291,20 @@ def avaliar_medidas(perfil: PerfilIndustria, prem: Premissas, usinas: list[dict]
             restante -= q
             u["eletricidade_disp_mwh"] -= q
             fontes.append(u["usina"])
+    base = perfil.eletricidade_mwh
+    contr_base = min(base, contratado)
     if contratado > 0:
-        medidas.append(_medida("Contrato de eletricidade da usina de pirólise", 2, contratado * prem.fator_rede, 0.0,
-                               contratado * (prem.preco_eletricidade_pirolise - perfil.preco_eletricidade), prem,
-                               f"{contratado:,.0f} MWh/ano via mercado livre — " + ", ".join(fontes)))
+        m = _medida("Contrato de eletricidade da usina de pirólise", 2, contratado * prem.fator_rede, 0.0,
+                    contratado * (prem.preco_eletricidade_pirolise - perfil.preco_eletricidade), prem,
+                    f"{contratado:,.0f} MWh/ano via mercado livre — " + ", ".join(fontes))
+        m["_mwh_base"], m["_mwh_extra"] = contr_base, contratado - contr_base
+        medidas.append(m)
     if restante > 0:
-        medidas.append(_medida("Eletricidade renovável (certificado I-REC)", 2, restante * prem.fator_rede, 0.0,
-                               restante * prem.preco_certificado_mwh, prem, f"{restante:,.0f} MWh/ano"))
+        m = _medida("Eletricidade renovável (certificado I-REC)", 2, restante * prem.fator_rede, 0.0,
+                    restante * prem.preco_certificado_mwh, prem, f"{restante:,.0f} MWh/ano")
+        m["_mwh_base"] = max(0.0, base - contr_base)
+        m["_mwh_extra"] = restante - m["_mwh_base"]
+        medidas.append(m)
 
     return medidas, {"inventario": inv, "usinas_apos": usinas, "eletricidade_extra_mwh": elec_extra}
 
