@@ -7,3 +7,4 @@ pillow>=10.0.0
 jinja2>=3.1.0        # necessário para as tabelas formatadas (pandas Styler)
 networkx>=3.0
 openpyxl>=3.1.0
+scipy>=1.11.0        # equilíbrio de mercado (programa linear HiGHS)
