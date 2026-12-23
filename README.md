@@ -97,5 +97,4 @@ O Streamlit Cloud instala o `requirements.txt` e executa o `app.py` a cada commi
 
 ## Autoria
 
-**William Gouvea Buratto** — UDESC / UniSENAI
-Contato: william.buratto@sc.senai.br
+**William Gouvea Buratto** — UDESC
