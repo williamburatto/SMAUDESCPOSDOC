@@ -28,10 +28,10 @@ from carbon_removal import SETORES, DadosRemocao, PESOS_PADRAO, avaliar_rotas, p
 from dmrv import (PARAMETROS, FONTES, FPERM_POR_TEMPERATURA, novo_registro, verificar_cadeia, exportar_livro,
                   importar_livro, importar_tabela, importar_clp, calcular, controle_qualidade, dados_exemplo,
                   relatorio_verificador)
-from biochar_products import (PRODUTOS as PRODUTOS_BC, MATERIAS_PRIMAS, RADAR, ETAPAS, FONTES_INOVACAO, SO_CARBONO,
+from biochar_products import (PRODUTOS as PRODUTOS_BC, MATERIAS_PRIMAS, ETAPAS, FONTES_INOVACAO, SO_CARBONO,
                               Condicoes as CondicoesBC, avaliar_todos, melhor_combinacao, com_parametros,
                               energia_supercapacitor)
-from retorno_trl9 import CondicoesRetorno, REFERENCIAS, avaliar_retorno, lucro_adotado, precos_de_fora
+from retorno_trl9 import REFERENCIAS, avaliar_retorno, precos_de_fora
 from tecnologias_eletrico import (TECNOLOGIAS, PAISES, CondicoesTec, avaliar_tecnologia, fila_trl,
                                   FATOR_REDE_COMPARACAO)
 from funding import Projeto, avaliar_fontes, estrutura_capital, teaser_html
@@ -2829,10 +2829,9 @@ with tab_products:
                    "homologação, fornecedor local e contrato. Chegar antes também não garante retorno: veja as contas ao lado.")
 
     with sub_equip:
-        ts1, ts2, ts3, ts4 = st.columns(4)
+        ts1, ts3, ts4 = st.columns(3)
         c_tec = CondicoesTec(
             preco_energia=ts1.number_input("Energia evitada (R$/MWh)", min_value=0.0, value=450.0, step=10.0, key="tec_pe"),
-            preco_energia_sobra=ts2.number_input("Energia em horas de sobra (R$/MWh)", min_value=0.0, value=250.0, step=10.0, key="tec_ps"),
             preco_gas_gj=ts3.number_input("Gás substituído (R$/GJ)", min_value=0.0, value=85.0, step=5.0, key="tec_pg"),
             taxa=premissas.taxa_desconto, fator_rede=premissas.fator_rede)
         f_comp = ts4.number_input("Rede para comparar (tCO2/MWh)", min_value=0.0, value=FATOR_REDE_COMPARACAO, step=0.05, key="tec_fc",
@@ -2846,8 +2845,8 @@ with tab_products:
             "Carbono evitado no Brasil (tCO2e/ano)": "{:,.0f}", "Carbono evitado na rede comparada (tCO2e/ano)": "{:,.0f}",
             "Custo do carbono (R$/tCO2e)": "R$ {:,.0f}"}, na_rep="—"), use_container_width=True, hide_index=True)
         st.info("**Por que a rede importa:** a eletricidade brasileira emite pouco. Poupar energia aqui rende dinheiro e quase nenhum "
-                "carbono; numa rede mais suja, o mesmo projeto evita cerca de dez vezes mais. Já trocar gás por eletricidade "
-                "evita carbono no Brasil e pode aumentar a emissão onde a rede é suja.")
+                "carbono; numa rede mais suja, o mesmo projeto evita cerca de dez vezes mais. "
+                "Já trocar gás fóssil por biometano evita a mesma quantidade em qualquer país.")
         st.caption("Custo do carbono negativo: o projeto se paga sozinho. O biometano conta só o gás fóssil substituído; o metano que "
                    "deixa de sair das lagoas seria um ganho adicional, a medir. Investimentos, preços e horas são hipóteses, salvo fonte citada.")
 
@@ -2860,7 +2859,8 @@ with tab_products:
         with pc1:
             bp_qtd = st.number_input("Biocarvão destinado a produtos (t/ano)", min_value=100.0, value=3000.0, step=500.0, key="bp_qtd",
                                      help=f"Própria: {bc_proprio:,.0f} t/ano. Produção simulada das usinas regionais: {bc_regional:,.0f} t/ano.")
-            bp_mat = st.selectbox("Matéria-prima predominante", list(MATERIAS_PRIMAS), key="bp_mat",
+            bp_mat = st.selectbox("Matéria-prima predominante", list(MATERIAS_PRIMAS),
+                                  index=list(MATERIAS_PRIMAS).index("Palha e sabugo de milho"), key="bp_mat",
                                   help="Define o teor de cinza. Cinza alta (casca de arroz) prejudica eletrodos e carvão ativado.")
         with pc2:
             bp_custo = st.number_input("Custo do biocarvão (R$/t)", min_value=0.0, value=1200.0, step=100.0, key="bp_custo")
@@ -2908,7 +2908,8 @@ with tab_products:
                              legend_title_text="")
         fig_bc.update_yaxes(categoryorder="array", categoryarray=df_bc.iloc[::-1]["Produto"].tolist())
         st.plotly_chart(fig_bc, use_container_width=True)
-        st.caption("Valor negativo: a rota perde dinheiro mesmo com biocarvão de graça. Barras cortadas em −R$ 1.500; o rótulo mostra o valor real.")
+        st.caption("Valor negativo: a rota perde dinheiro mesmo com biocarvão de graça. Barras cortadas em −R$ 1.500; o rótulo mostra o valor real. "
+                   "Esta conta é a de hoje: inclui P&D e custo de operação médio. A aba 💰 mostra o cenário depois do TRL 9.")
         _viaveis = df_bc[df_bc["Situação"] == "Cobre o custo"]["Produto"].tolist()
         if _viaveis:
             st.success("Com estes dados, cobrem o custo do biocarvão e a taxa de desconto: **" + "; ".join(_viaveis) + "**.")
@@ -2969,34 +2970,21 @@ with tab_products:
 
         st.markdown("#### 🧪 Investimento em inovação por etapas")
         st.dataframe(pd.DataFrame(ETAPAS), use_container_width=True, hide_index=True)
-        ic1, ic2 = st.columns(2)
-        ic1.markdown("**Quem pode financiar**")
-        ic1.dataframe(pd.DataFrame(FONTES_INOVACAO), use_container_width=True, hide_index=True)
-        ic2.markdown("**Radar: tecnologias ainda sem conta econômica**")
-        ic2.dataframe(pd.DataFrame(RADAR), use_container_width=True, hide_index=True)
+        st.markdown("**Quem pode financiar**")
+        st.dataframe(pd.DataFrame(FONTES_INOVACAO), use_container_width=True, hide_index=True)
 
     with sub_ret:      # fica depois das outras no código porque usa os preços e produtos editados nelas
         st.markdown("Cenário de sucesso: a tecnologia já chegou ao TRL 9, o P&D ficou para trás e a fábrica opera cheia. "
                     "Os preços e custos vêm das abas 🔌 e 🧱; mude lá e esta conta acompanha.")
-        rt1, rt2, rt3 = st.columns(3)
-        c_ret = CondicoesRetorno(
-            transformadores_ano=rt1.number_input("Transformadores vendidos por ano", min_value=0, value=500, step=50, key="rt_tn"),
-            preco_transformador=rt1.number_input("Preço do transformador (R$)", min_value=0.0, value=108_000.0, step=5_000.0, key="rt_tp"),
-            cubiculos_ano=rt2.number_input("Cubículos vendidos por ano", min_value=0, value=500, step=50, key="rt_cn"),
-            preco_cubiculo=rt2.number_input("Preço do cubículo (R$)", min_value=0.0, value=144_000.0, step=5_000.0, key="rt_cp"),
-            oleo_l_ano=rt3.number_input("Óleo vegetal vendido (L/ano)", min_value=0.0, value=1_000_000.0, step=100_000.0, key="rt_on"),
-            preco_oleo_l=rt3.number_input("Preço do óleo (R$/L)", min_value=0.0, value=25.0, step=1.0, key="rt_op"))
-        linhas_ret = avaliar_retorno(cond_bc, c_tec, c_ret, produtos_ed)
-        df_ret = pd.DataFrame(linhas_ret)
-        df_ret["Lucro"] = [lucro_adotado(l) for l in linhas_ret]
-        graf = df_ret.rename(columns={"Faturamento (R$/ano)": "Faturamento", "Lucro": "Lucro líquido"}).melt(
+        df_ret = pd.DataFrame(avaliar_retorno(cond_bc, c_tec, produtos_ed))
+        graf = df_ret.rename(columns={"Faturamento (R$/ano)": "Faturamento", "Lucro líquido (R$/ano)": "Lucro líquido"}).melt(
             id_vars="Tecnologia", value_vars=["Faturamento", "Lucro líquido"], var_name="Medida", value_name="valor")
         graf["valor"] /= 1e6
         fig_ret = px.bar(graf, x="valor", y="Tecnologia", color="Medida", orientation="h", barmode="group", text_auto=".1f",
                          color_discrete_map={"Faturamento": "#90a4ae", "Lucro líquido": "#2e7d32"})
         fig_ret.update_yaxes(categoryorder="array", categoryarray=df_ret.iloc[::-1]["Tecnologia"].tolist())
         fig_ret.update_traces(textposition="outside", textangle=0, textfont_size=12, cliponaxis=False)
-        fig_ret.update_layout(height=760, margin=dict(t=30, b=30, l=10), xaxis_title="R$ milhões por ano", yaxis_title="",
+        fig_ret.update_layout(height=460, margin=dict(t=30, b=30, l=10), xaxis_title="R$ milhões por ano", yaxis_title="",
                               legend_title_text="", legend=dict(orientation="h", y=1.05))
         st.plotly_chart(fig_ret, use_container_width=True)
         num_ret = ["Faturamento (R$/ano)", "EBITDA (R$/ano)", "Lucro líquido (R$/ano)", "Margem líquida", "Investimento (R$)", "Retorno (anos)",
@@ -3007,8 +2995,8 @@ with tab_products:
                              "Lucro com a margem de fora (R$/ano)", "Situação no TRL 9", "Retorno (anos)", "Investimento (R$)", "EBITDA (R$/ano)",
                              "Margem líquida", "Margem líquida lá fora", "VPL após imposto (R$)", "Referência externa"]]
                      .style.format(fmt_ret, na_rep="—"), use_container_width=True, hide_index=True)
-        st.caption("Lucro líquido após 34% de IRPJ/CSLL e depreciação, sem juros. Transformador, cubículo e óleo: faltam custos locais, então o "
-                   "gráfico usa a margem publicada fora. Materiais ainda abaixo do TRL 8 usam o OPEX no piso da faixa. "
+        st.caption("Lucro líquido após 34% de IRPJ/CSLL e depreciação, sem juros. Materiais ainda "
+                   " abaixo do TRL 8 usam o OPEX no piso da faixa. "
                    "“No limite”: dá lucro, mas não rende toda a taxa de desconto. Volumes, preços locais e investimentos são hipóteses.")
 
         st.markdown("#### 🌍 Margens publicadas por empresas de outros países")
@@ -3019,12 +3007,10 @@ with tab_products:
                    "convertida com a alíquota brasileira de 34%. Onde a conta local passa muito dessa margem, desconfie da conta local.")
 
         st.markdown("#### 💶 O mesmo projeto com os preços de energia de outro país")
-        eu1, eu2 = st.columns(2)
-        eur = eu1.number_input("Câmbio do euro (R$/€)", min_value=1.0, value=6.30, step=0.05, key="rt_eur")
-        barata = eu2.number_input("Energia nas horas baratas, Finlândia (€/MWh)", min_value=0.0, value=40.0, step=5.0, key="rt_fi")
-        df_fora = pd.DataFrame(precos_de_fora(eur, barata))[["Tecnologia", "Negócio-tipo", *num_ret[:7], "Situação no TRL 9"]]
+        eur = st.number_input("Câmbio do euro (R$/€)", min_value=1.0, value=6.30, step=0.05, key="rt_eur")
+        df_fora = pd.DataFrame(precos_de_fora(eur))[["Tecnologia", "Negócio-tipo", *num_ret[:7], "Situação no TRL 9"]]
         st.dataframe(df_fora.style.format({c: fmt_ret[c] for c in num_ret[:7]}, na_rep="—"), use_container_width=True, hide_index=True)
-        st.caption("Preços de eletricidade e gás para empresas: Eurostat, 1º semestre de 2026, com impostos. Investimento igual ao de Santa "
+        st.caption("Preço de eletricidade para empresas: Eurostat, 1º semestre de 2026, com impostos. Investimento igual ao de Santa "
                    "Catarina e imposto brasileiro, para isolar o efeito do preço da energia.")
 
     with sub_pais:

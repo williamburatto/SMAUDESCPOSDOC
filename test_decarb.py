@@ -192,19 +192,18 @@ def test_so_solo_e_concreto_geram_remocao_e_combinacao_respeita_limites():
     assert sum(i["Biocarvão (t/ano)"] for i in m["itens"]) <= c.biocarvao_t + 1e-6
 
 
-# ---------------------------------------------------------------- tecnologias do setor elétrico (com e sem pirólise)
+# ---------------------------------------------------------------- tecnologias do setor elétrico
 def test_fila_trl_e_carbono_das_tecnologias():
     from tecnologias_eletrico import PAISES, TECNOLOGIAS, CondicoesTec, avaliar_tecnologia, fila_trl
     fila = fila_trl()
     meses = [f["Meses até operar em SC"] for f in fila]
-    assert meses == sorted(meses) and len(fila) == 16
+    assert meses == sorted(meses) and len(fila) == 8
     av = {t.nome: avaliar_tecnologia(t, CondicoesTec()) for t in TECNOLOGIAS}
     orc = av["Calor residual em eletricidade (ORC)"]
     assert abs(orc["Carbono evitado no Brasil (tCO2e/ano)"] - 7000 * 0.0385) < 1e-6
     bio = av["Biometano de dejetos suínos"]
     assert abs(bio["Carbono evitado no Brasil (tCO2e/ano)"] - 16000 * 330 * 0.0345 * 0.0561) < 1e-6
-    nomes = {f["Tecnologia"] for f in fila} | {"Eletricidade e calor com biocarvão como coproduto",
-                                              "Adsorvente para regenerar óleo de transformador"}
+    nomes = {f["Tecnologia"] for f in fila}
     assert all(p["Produto"] in nomes and p["Link"].startswith("https://") for p in PAISES)
 
 
@@ -214,10 +213,11 @@ def test_retorno_trl9_contas_fecham():
     from retorno_trl9 import IR, avaliar_retorno
     from tecnologias_eletrico import CondicoesTec
     linhas = {l["Tecnologia"]: l for l in avaliar_retorno(Condicoes(cinza=0.12, custo_biocarvao_brl=500), CondicoesTec())}
-    assert len(linhas) == 15                                             # todas menos a torre de madeira, sem preço público
+    assert len(linhas) == 8
     b = linhas["Biometano de dejetos suínos"]
     assert abs(b["Lucro líquido (R$/ano)"] - (b["EBITDA (R$/ano)"] - 65e6 / 20) * (1 - IR)) < 1
     assert abs(b["Lucro com a margem de fora (R$/ano)"] - b["Faturamento (R$/ano)"] * 0.163 * (1 - IR)) < 1
-    for l in linhas.values():
-        if l["Lucro líquido (R$/ano)"] is not None:
-            assert l["Lucro líquido (R$/ano)"] <= l["EBITDA (R$/ano)"] < l["Faturamento (R$/ano)"]
+    ref = avaliar_retorno(Condicoes(cinza=0.12), CondicoesTec())          # caso de referência: só ficam as que dão lucro
+    for l in list(linhas.values()) + ref:
+        assert 0 < l["Lucro líquido (R$/ano)"] <= l["EBITDA (R$/ano)"] < l["Faturamento (R$/ano)"]
+    assert all(l["Situação no TRL 9"] != "Não fecha" for l in ref)
