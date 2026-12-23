@@ -31,6 +31,8 @@ from dmrv import (PARAMETROS, FONTES, FPERM_POR_TEMPERATURA, novo_registro, veri
 from biochar_products import (PRODUTOS as PRODUTOS_BC, MATERIAS_PRIMAS, ETAPAS, FONTES_INOVACAO, SO_CARBONO,
                               Condicoes as CondicoesBC, avaliar_todos, melhor_combinacao, com_parametros,
                               energia_supercapacitor)
+from dataclasses import replace as replace_dc
+import hub_descarbonizacao as hub
 from retorno_trl9 import REFERENCIAS, avaliar_retorno, precos_de_fora
 from tecnologias_eletrico import (TECNOLOGIAS, PAISES, CondicoesTec, avaliar_tecnologia, fila_trl,
                                   FATOR_REDE_COMPARACAO)
@@ -76,6 +78,7 @@ T_dict = {
         "tab_consortium": "🤝 Consórcio Indústria-Cooperativa",
         "tab_calculator": "🏭 Calculadora Industrial",
         "tab_removal": "🪨 Remoção de Carbono",
+        "tab_hub": "🤝 Hub de Investimento SC",
         "tab_products": "⚡ Tecnologias para o Setor Elétrico",
         "tab_dmrv": "📡 dMRV",
         "tab_funding": "💼 Financiamento e Investidores",
@@ -121,6 +124,7 @@ T_dict = {
         "tab_consortium": "🤝 Industry-Cooperative Consortium",
         "tab_calculator": "🏭 Industrial Calculator",
         "tab_removal": "🪨 Carbon Removal",
+        "tab_hub": "🤝 SC Investment Hub",
         "tab_products": "⚡ Power Sector Technologies",
         "tab_dmrv": "📡 dMRV",
         "tab_funding": "💼 Funding & Investors",
@@ -166,6 +170,7 @@ T_dict = {
         "tab_consortium": "🤝 Consorcio Industria-Cooperativa",
         "tab_calculator": "🏭 Calculadora Industrial",
         "tab_removal": "🪨 Remoción de Carbono",
+        "tab_hub": "🤝 Hub de Inversión SC",
         "tab_products": "⚡ Tecnologías para el Sector Eléctrico",
         "tab_dmrv": "📡 dMRV",
         "tab_funding": "💼 Financiamiento e Inversores",
@@ -481,7 +486,7 @@ df_sc_potentials = calculate_potentials(df_sc, collect_rate=collect_rate)
 
 # Layout de Abas principais (Multilingue)
 (tab_dashboard, tab_mapping, tab_historical, tab_siting, tab_logistics, tab_mas, 
- tab_sbce, tab_advantages, tab_financing, tab_consortium, tab_pyrolysis, tab_calculator, tab_removal, tab_products, tab_dmrv, tab_funding, tab_markets,
+ tab_sbce, tab_advantages, tab_financing, tab_consortium, tab_pyrolysis, tab_calculator, tab_removal, tab_hub, tab_products, tab_dmrv, tab_funding, tab_markets,
  tab_articles) = st.tabs([
     _("tab_dashboard"), 
     _("tab_mapping"), 
@@ -496,6 +501,7 @@ df_sc_potentials = calculate_potentials(df_sc, collect_rate=collect_rate)
     _("tab_pyrolysis"),
     _("tab_calculator"), 
     _("tab_removal"),
+    _("tab_hub"),
     _("tab_products"),
     _("tab_dmrv"),
     _("tab_funding"),
@@ -2806,6 +2812,124 @@ with tab_removal:
                "(estudo técnico-econômico de 2026). Potenciais de intemperismo e mineralização são ordens de grandeza: "
                "confirme com medição de campo. Edite os pesos para refletir as prioridades da empresa.")
 
+
+with tab_hub:
+    st.header("🤝 Hub de Investimento: resíduo, indústria, fabricante, governo e banco")
+    st.markdown("""
+    Escolhe a tecnologia que troca gás por energia de resíduo em cada tipo de indústria e mostra **quanto ela lucra**, **quanto CO₂ deixa
+    de emitir**, **quem fabrica** e **quem financia**. Use para reunir a indústria, os fabricantes, a pesquisa, o governo de Santa Catarina
+    e os bancos regionais em torno do mesmo projeto.
+    """)
+    hb1, hb2, hb3, hb4, hb5 = st.columns(5)
+    c_hub = hub.CondicoesHub(
+        preco_gas_m3=hb1.number_input("Gás natural (R$/m³)", min_value=0.0, value=3.02, step=0.05, key="hb_gas",
+                                      help="Tarifa líquida da SCGÁS na faixa de 10 mil m³/dia, set/2026."),
+        folga_residuo=hb2.number_input("Preço do resíduo (1 = base)", min_value=0.0, value=1.0, step=0.1, key="hb_res",
+                                       help="Base: madeira R$ 250/t, casca de arroz R$ 150/t, palha R$ 200/t, posto na fábrica (hipóteses)."),
+        credito_usd=hb3.number_input("Crédito de remoção (US$/t)", min_value=0.0, value=100.0, step=10.0, key="hb_cred"),
+        juros=hb4.number_input("Juros do crédito (% a.a.)", min_value=0.0, value=10.14, step=0.25, key="hb_jur") / 100,
+        frac_credito=hb5.slider("Parte financiada (%)", 0, 90, 70, key="hb_fin") / 100,
+        cambio=cambio, taxa=premissas.taxa_desconto)
+
+    hs1, hs2, hs3, hs4 = st.tabs(["📊 Lucro e CO₂ por indústria", "🏦 Quem paga o quê", "🗺️ Programa para o Estado", "🔗 Rede de parceiros"])
+    with hs1:
+        with st.expander("🏭 Indústrias analisadas (edite consumo, temperatura, resíduos e número de plantas)"):
+            ed_hub = st.data_editor(pd.DataFrame([{
+                "Indústria": i.nome, "Região": i.regiao, "Gás (m³/dia)": float(i.gas_m3_dia), "Calor acima de 400 °C (%)": i.frac_alta * 100,
+                "Plantas no programa": 5, **{r: r in i.residuos for r in hub.RESIDUOS}} for i in hub.INDUSTRIAS]),
+                hide_index=True, use_container_width=True, num_rows="dynamic", key="hb_editor")
+            st.caption("São perfis ilustrativos por setor, não empresas reais. Acrescente uma linha com os dados da sua empresa.")
+        inds, plantas_hub = [], {}
+        for l in ed_hub.to_dict("records"):
+            if not isinstance(l["Indústria"], str) or not l["Indústria"].strip() or pd.isna(l["Gás (m³/dia)"]):
+                continue
+            alta = l["Calor acima de 400 °C (%)"]
+            inds.append(hub.Industria(l["Indústria"].strip(), l["Região"] if isinstance(l["Região"], str) else "—", float(l["Gás (m³/dia)"]),
+                                      0.0 if pd.isna(alta) else min(max(alta / 100, 0.0), 1.0), tuple(r for r in hub.RESIDUOS if l[r] is True)))
+            plantas_hub[l["Indústria"].strip()] = 0 if pd.isna(l["Plantas no programa"]) else max(int(l["Plantas no programa"]), 0)
+        linhas_hub = hub.comparar(inds, c_hub)
+        melhores_hub = hub.melhores(linhas_hub)
+        if melhores_hub:
+            df_mel = pd.DataFrame(melhores_hub).sort_values("Lucro adicional (R$/ano)", ascending=False)
+            st.markdown("#### Melhor tecnologia para cada indústria")
+            hg1, hg2 = st.columns(2)
+            for col, campo, div, titulo, cor in ((hg1, "Lucro adicional (R$/ano)", 1e6, "Lucro a mais por ano (R$ milhões)", "#2e7d32"),
+                                                 (hg2, "CO2 fóssil evitado (t/ano)", 1e3, "CO₂ evitado por ano (mil t)", "#1565c0")):
+                fig_h = px.bar(df_mel.assign(v=df_mel[campo] / div).iloc[::-1], x="v", y="Indústria", orientation="h", text_auto=".1f",
+                               color_discrete_sequence=[cor], title=titulo)
+                fig_h.update_traces(textposition="outside", cliponaxis=False)
+                fig_h.update_layout(height=340, margin=dict(t=45, b=20, l=10, r=40), xaxis_title="", yaxis_title="")
+                col.plotly_chart(fig_h, use_container_width=True)
+            fmt_hub = {"Resíduo (t/ano)": "{:,.0f}", "Gás substituído": "{:.0%}", "Investimento (R$)": "R$ {:,.0f}",
+                       "Gás que deixa de comprar (R$/ano)": "R$ {:,.0f}", "Vendas extras (R$/ano)": "R$ {:,.0f}", "Lucro adicional (R$/ano)": "R$ {:,.0f}",
+                       "Retorno (anos)": "{:.1f}", "VPL após imposto (R$)": "R$ {:,.0f}", "CO2 fóssil evitado (t/ano)": "{:,.0f}", "CO2 removido (t/ano)": "{:,.0f}"}
+            cols_hub = ["Indústria", "Tecnologia", "Lucro adicional (R$/ano)", "Retorno (anos)", "Investimento (R$)", "CO2 fóssil evitado (t/ano)",
+                        "Resíduo", "Resíduo (t/ano)", "Gás substituído", "Situação", "Fabricantes"]
+            st.dataframe(df_mel[cols_hub].style.format(fmt_hub, na_rep="—"), use_container_width=True, hide_index=True)
+            st.markdown("#### E se o cenário piorar?")
+            piora = [("Cenário atual", 1.0, 1.0), ("Resíduo 50% mais caro", 1.5, 1.0), ("Gás 20% mais barato", 1.0, 0.8), ("Os dois juntos", 1.5, 0.8)]
+            tab_piora = {"Indústria": df_mel["Indústria"].tolist()}
+            por_nome = {i.nome: i for i in inds}
+            for nome_c, fr, fg in piora:
+                c_p = replace_dc(c_hub, folga_residuo=c_hub.folga_residuo * fr, preco_gas_m3=c_hub.preco_gas_m3 * fg)
+                tab_piora[nome_c] = [hub.avaliar(por_nome[i], hub.ROTA[t], c_p)["Lucro adicional (R$/ano)"] / 1e6
+                                     for i, t in zip(df_mel["Indústria"], df_mel["Tecnologia"])]
+            st.dataframe(pd.DataFrame(tab_piora).style.format({n: "R$ {:.1f} mi" for n, _r, _g in piora}), use_container_width=True, hide_index=True)
+            with st.expander("Todas as combinações de indústria e tecnologia"):
+                st.dataframe(pd.DataFrame(linhas_hub)[cols_hub + ["Vendas extras (R$/ano)", "VPL após imposto (R$)", "CO2 removido (t/ano)", "TRL", "Meses"]]
+                             .style.format(fmt_hub, na_rep="—"), use_container_width=True, hide_index=True)
+                st.markdown("\n".join(f"- **{r.nome}** (TRL {r.trl}, {r.meses} meses): {r.fonte} Pesquisa: {r.pesquisa.lower()}." for r in hub.ROTAS).replace("R$", "R\\$"))
+        else:
+            st.info("Nenhuma tecnologia fecha a conta com estes dados. Confira o preço do gás, o resíduo disponível e a temperatura do processo.")
+        st.caption("Lucro adicional: ganho frente a continuar com gás, após 34% de imposto e depreciação, sem juros. A tecnologia sugerida é a de maior VPL. "
+                   "Indústria que já usa biomassa não tem esse ganho. Investimentos, eficiência e oferta de resíduo são hipóteses.")
+
+    with hs2:
+        if melhores_hub:
+            fins = [hub.financiar(l, c_hub) for l in melhores_hub]
+            df_fin = pd.DataFrame(fins).drop(columns="_fluxo")
+            partes = {"Não reembolsável (R$)": "Fapesc, Embrapii, Finep (P&D)", "Crédito BRDE/BADESC (R$)": "Crédito BRDE/BADESC", "Capital da indústria (R$)": "Capital próprio da indústria"}
+            g_fin = df_fin.rename(columns=partes).melt(id_vars="Indústria", value_vars=list(partes.values()), var_name="Quem paga", value_name="v")
+            g_fin["v"] /= 1e6
+            fig_fin = px.bar(g_fin, x="v", y="Indústria", color="Quem paga", orientation="h", color_discrete_sequence=["#f9a825", "#1565c0", "#90a4ae"])
+            fig_fin.update_layout(height=340, margin=dict(t=30, b=20, l=10), xaxis_title="R$ milhões", yaxis_title="", legend_title_text="",
+                                  legend=dict(orientation="h", y=1.15))
+            st.plotly_chart(fig_fin, use_container_width=True)
+            st.dataframe(df_fin.style.format({c: "R$ {:,.0f}" for c in df_fin.columns if "(R$" in c} | {"Cobertura da parcela (mínimo)": "{:.1f}x", "TIR da indústria": "{:.0%}"},
+                                             na_rep="—"), use_container_width=True, hide_index=True)
+            st.caption("Cobertura da parcela: caixa do projeto dividido pela parcela no pior ano; bancos costumam pedir folga acima de 1. A TIR é alta porque a "
+                       "indústria põe pouco capital próprio; olhe também o lucro e o retorno. P&D: 5% do investimento, um terço não reembolsável (hipóteses).")
+            sel_h = st.selectbox("Gerar ficha do projeto para", [l["Indústria"] for l in melhores_hub], key="hb_sel")
+            i_h = next(k for k, l in enumerate(melhores_hub) if l["Indústria"] == sel_h)
+            st.download_button("⬇️ Baixar ficha de uma página (HTML)", hub.ficha_html(melhores_hub[i_h], fins[i_h], c_hub).encode("utf-8"),
+                               file_name="ficha_projeto_hub.html", mime="text/html", key="hb_ficha")
+
+    with hs3:
+        if melhores_hub and sum(plantas_hub.get(l["Indústria"], 0) for l in melhores_hub):
+            cart = hub.carteira(melhores_hub, c_hub, plantas_hub)
+            st.markdown(f"Programa com **{cart['plantas']} plantas**, usando a melhor tecnologia de cada perfil. Mude o número de plantas na primeira aba.")
+            hm = st.columns(4)
+            hm[0].metric("Investimento total", f"R$ {cart['investimento'] / 1e6:,.0f} mi")
+            hm[1].metric("Lucro adicional por ano", f"R$ {cart['lucro'] / 1e6:,.0f} mi")
+            hm[2].metric("CO₂ fóssil evitado por ano", f"{cart['co2_fossil']:,.0f} t")
+            hm[3].metric("Resíduo aproveitado por ano", f"{cart['residuo']:,.0f} t")
+            st.dataframe(pd.DataFrame([
+                {"Quem": "Indústrias", "Coloca": f"R$ {cart['proprio'] / 1e6:,.1f} mi", "Recebe": f"R$ {cart['lucro'] / 1e6:,.1f} mi de lucro a mais por ano, antes dos juros"},
+                {"Quem": "Fabricantes e montadores", "Coloca": "Equipamento, garantia e assistência", "Recebe": f"R$ {(cart['investimento'] - cart['pd']) / 1e6:,.1f} mi em vendas e obras"},
+                {"Quem": "BRDE e BADESC", "Coloca": f"R$ {cart['credito'] / 1e6:,.1f} mi em crédito", "Recebe": f"R$ {cart['juros'] / 1e6:,.1f} mi em juros ao longo do contrato"},
+                {"Quem": "Governo e agências (P&D)", "Coloca": f"R$ {cart['nao_reembolsavel'] / 1e6:,.1f} mi não reembolsáveis",
+                 "Recebe": f"R$ {cart['privado_por_publico'] or 0:,.0f} de outros recursos por R$ 1 público e {cart['co2_fossil']:,.0f} t de CO₂ a menos por ano"},
+                {"Quem": "Universidades e institutos", "Coloca": "Ensaios, piloto e formação", "Recebe": f"R$ {cart['pd'] / 1e6:,.1f} mi em projetos de P&D"},
+                {"Quem": "Plataforma (este software)", "Coloca": "Projeto, conexão e medição do CO₂",
+                 "Recebe": f"R$ {cart['plataforma_sucesso'] / 1e6:,.1f} mi por contratos fechados e R$ {cart['plataforma_mensal'] / 1e6:,.1f} mi por ano de monitoramento"}]),
+                use_container_width=True, hide_index=True)
+            st.caption("Receita da plataforma: 1,5% do investimento contratado e R$ 6 mil por mês por planta (hipóteses). O efeito na arrecadação do gás não está "
+                       "calculado. A oferta de resíduo perto de cada planta precisa ser confirmada antes de anunciar um programa.")
+
+    with hs4:
+        st.dataframe(pd.DataFrame(hub.PARCEIROS), use_container_width=True, hide_index=True, height=670,
+                     column_config={"Link": st.column_config.LinkColumn("Fonte", display_text="abrir")})
+        st.warning("Levantamento público de dezembro de 2026. Nenhuma destas empresas, bancos ou órgãos foi contatado nem confirmou participação.")
 
 with tab_products:
     st.header("⚡ Tecnologias de Baixo Carbono para o Setor Elétrico")

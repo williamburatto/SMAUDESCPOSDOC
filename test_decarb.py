@@ -221,3 +221,27 @@ def test_retorno_trl9_contas_fecham():
     for l in list(linhas.values()) + ref:
         assert 0 < l["Lucro líquido (R$/ano)"] <= l["EBITDA (R$/ano)"] < l["Faturamento (R$/ano)"]
     assert all(l["Situação no TRL 9"] != "Não fecha" for l in ref)
+
+
+# ---------------------------------------------------------------- hub de investimento
+def test_hub_lucro_temperatura_e_financiamento():
+    import hub_descarbonizacao as hub
+    c = hub.CondicoesHub()
+    linhas = hub.comparar(hub.INDUSTRIAS, c)
+    mel = hub.melhores(linhas)
+    assert len(mel) == len(hub.INDUSTRIAS)
+    for l in linhas:
+        ind = next(i for i in hub.INDUSTRIAS if i.nome == l["Indústria"])
+        gj = ind.gas_m3_dia * ind.dias * l["Gás substituído"] * hub.PCI_GAS
+        assert abs(l["CO2 fóssil evitado (t/ano)"] - gj * hub.FE_GAS) < 1e-6
+        assert l["Resíduo"] in ind.residuos and l["Lucro adicional (R$/ano)"] <= l["EBITDA (R$/ano)"]
+        if l["Tecnologia"] == "Caldeira a biomassa":                     # caldeira não atende calor acima de 400 °C
+            assert abs(l["Gás substituído"] - (1 - ind.frac_alta)) < 1e-9
+        assert hub.avaliar(ind, hub.ROTA[l["Tecnologia"]], hub.CondicoesHub(preco_gas_m3=2.0))["EBITDA (R$/ano)"] < l["EBITDA (R$/ano)"]
+    f = hub.financiar(mel[0], c)
+    partes = f["Não reembolsável (R$)"] + f["Crédito BRDE/BADESC (R$)"] + f["Capital da indústria (R$)"]
+    assert abs(partes - f["Investimento + P&D (R$)"]) < 1e-3
+    tir = f["TIR da indústria"]
+    assert abs(sum(v / (1 + tir) ** t for t, v in enumerate(f["_fluxo"]))) < 1.0
+    k = hub.carteira(mel, c, {l["Indústria"]: 2 for l in mel})
+    assert k["plantas"] == 12 and abs(k["nao_reembolsavel"] + k["credito"] + k["proprio"] - k["investimento"]) < 1e-2
