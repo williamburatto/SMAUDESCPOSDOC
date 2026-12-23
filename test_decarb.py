@@ -197,7 +197,7 @@ def test_fila_trl_e_carbono_das_tecnologias():
     from tecnologias_eletrico import PAISES, TECNOLOGIAS, CondicoesTec, avaliar_tecnologia, fila_trl
     fila = fila_trl()
     meses = [f["Meses até operar em SC"] for f in fila]
-    assert meses == sorted(meses) and {f["Família"] for f in fila} == {"Pirólise", "Sem pirólise"}
+    assert meses == sorted(meses) and len(fila) == 16
     av = {t.nome: avaliar_tecnologia(t, CondicoesTec()) for t in TECNOLOGIAS}
     orc = av["Calor residual em eletricidade (ORC)"]
     assert abs(orc["Carbono evitado no Brasil (tCO2e/ano)"] - 7000 * 0.0385) < 1e-6
@@ -206,3 +206,18 @@ def test_fila_trl_e_carbono_das_tecnologias():
     nomes = {f["Tecnologia"] for f in fila} | {"Eletricidade e calor com biocarvão como coproduto",
                                               "Adsorvente para regenerar óleo de transformador"}
     assert all(p["Produto"] in nomes and p["Link"].startswith("https://") for p in PAISES)
+
+
+# ---------------------------------------------------------------- faturamento e lucro no TRL 9
+def test_retorno_trl9_contas_fecham():
+    from biochar_products import Condicoes
+    from retorno_trl9 import IR, avaliar_retorno
+    from tecnologias_eletrico import CondicoesTec
+    linhas = {l["Tecnologia"]: l for l in avaliar_retorno(Condicoes(cinza=0.12, custo_biocarvao_brl=500), CondicoesTec())}
+    assert len(linhas) == 15                                             # todas menos a torre de madeira, sem preço público
+    b = linhas["Biometano de dejetos suínos"]
+    assert abs(b["Lucro líquido (R$/ano)"] - (b["EBITDA (R$/ano)"] - 65e6 / 20) * (1 - IR)) < 1
+    assert abs(b["Lucro com a margem de fora (R$/ano)"] - b["Faturamento (R$/ano)"] * 0.163 * (1 - IR)) < 1
+    for l in linhas.values():
+        if l["Lucro líquido (R$/ano)"] is not None:
+            assert l["Lucro líquido (R$/ano)"] <= l["EBITDA (R$/ano)"] < l["Faturamento (R$/ano)"]

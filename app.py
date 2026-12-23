@@ -31,6 +31,7 @@ from dmrv import (PARAMETROS, FONTES, FPERM_POR_TEMPERATURA, novo_registro, veri
 from biochar_products import (PRODUTOS as PRODUTOS_BC, MATERIAS_PRIMAS, RADAR, ETAPAS, FONTES_INOVACAO, SO_CARBONO,
                               Condicoes as CondicoesBC, avaliar_todos, melhor_combinacao, com_parametros,
                               energia_supercapacitor)
+from retorno_trl9 import CondicoesRetorno, REFERENCIAS, avaliar_retorno, lucro_adotado, precos_de_fora
 from tecnologias_eletrico import (TECNOLOGIAS, PAISES, CondicoesTec, avaliar_tecnologia, fila_trl,
                                   FATOR_REDE_COMPARACAO)
 from funding import Projeto, avaliar_fontes, estrutura_capital, teaser_html
@@ -2809,26 +2810,25 @@ with tab_removal:
 with tab_products:
     st.header("⚡ Tecnologias de Baixo Carbono para o Setor Elétrico")
     st.markdown("""
-    Reúne rotas **com e sem pirólise** e coloca na frente as que podem operar antes em Santa Catarina. Depois mostra a
-    conta de cada uma e o que já funciona em outros países.
+    Reúne tecnologias de baixo carbono e coloca na frente as que podem operar antes em Santa Catarina. Mostra quanto cada
+    uma pode faturar e lucrar depois de chegar ao TRL 9, a conta detalhada e o que já funciona em outros países.
     """)
-    sub_fila, sub_sem, sub_pir, sub_pais = st.tabs(["🏁 Quem chega antes ao TRL 9", "🌱 Sem pirólise", "🔥 Com pirólise",
-                                                    "🌍 Outros países"])
+    sub_fila, sub_ret, sub_equip, sub_mat, sub_pais = st.tabs(["🏁 Quem chega antes ao TRL 9", "💰 Faturamento e lucro no TRL 9",
+                                                               "🔌 Equipamentos e energia", "🧱 Materiais de carbono", "🌍 Outros países"])
 
     with sub_fila:
         df_fila = pd.DataFrame(fila_trl())
-        fig_fila = px.bar(df_fila.iloc[::-1], x="Meses até operar em SC", y="Tecnologia", color="Família", orientation="h",
-                          text="Meses até operar em SC", color_discrete_map={"Sem pirólise": "#1565c0", "Pirólise": "#a8480f"})
+        fig_fila = px.bar(df_fila.iloc[::-1], x="Meses até operar em SC", y="Tecnologia", orientation="h",
+                          text="Meses até operar em SC", color_discrete_sequence=["#1565c0"])
         fig_fila.update_yaxes(categoryorder="array", categoryarray=df_fila.iloc[::-1]["Tecnologia"].tolist())
-        fig_fila.update_layout(height=560, margin=dict(t=10, b=30, l=10), yaxis_title="", legend_title_text="")
+        fig_fila.update_layout(height=560, margin=dict(t=10, b=30, l=10), yaxis_title="")
         st.plotly_chart(fig_fila, use_container_width=True)
-        familia = st.multiselect("Família", ["Sem pirólise", "Pirólise"], default=["Sem pirólise", "Pirólise"], key="tec_fam")
-        st.dataframe(df_fila[df_fila["Família"].isin(familia)][["Onda", "Tecnologia", "Família", "TRL no mundo", "TRL em SC (hipótese)",
+        st.dataframe(df_fila[["Onda", "Tecnologia", "TRL no mundo", "TRL em SC (hipótese)",
                      "Meses até operar em SC", "Gargalo", "Quem contatar"]], use_container_width=True, hide_index=True)
         st.caption("Prazos e TRL em SC são hipóteses de planejamento. TRL alto no mundo encurta o caminho, mas não elimina "
                    "homologação, fornecedor local e contrato. Chegar antes também não garante retorno: veja as contas ao lado.")
 
-    with sub_sem:
+    with sub_equip:
         ts1, ts2, ts3, ts4 = st.columns(4)
         c_tec = CondicoesTec(
             preco_energia=ts1.number_input("Energia evitada (R$/MWh)", min_value=0.0, value=450.0, step=10.0, key="tec_pe"),
@@ -2851,7 +2851,7 @@ with tab_products:
         st.caption("Custo do carbono negativo: o projeto se paga sozinho. O biometano conta só o gás fóssil substituído; o metano que "
                    "deixa de sair das lagoas seria um ganho adicional, a medir. Investimentos, preços e horas são hipóteses, salvo fonte citada.")
 
-    with sub_pir:
+    with sub_mat:
         st.warning("Pré-viabilidade. Preços têm fonte pública quando indicado; CAPEX, OPEX, rendimentos, TRL e chance técnica "
                    "são hipóteses. Troque pelos seus ensaios e cotações na tabela de parâmetros antes de decidir.")
 
@@ -2974,6 +2974,58 @@ with tab_products:
         ic1.dataframe(pd.DataFrame(FONTES_INOVACAO), use_container_width=True, hide_index=True)
         ic2.markdown("**Radar: tecnologias ainda sem conta econômica**")
         ic2.dataframe(pd.DataFrame(RADAR), use_container_width=True, hide_index=True)
+
+    with sub_ret:      # fica depois das outras no código porque usa os preços e produtos editados nelas
+        st.markdown("Cenário de sucesso: a tecnologia já chegou ao TRL 9, o P&D ficou para trás e a fábrica opera cheia. "
+                    "Os preços e custos vêm das abas 🔌 e 🧱; mude lá e esta conta acompanha.")
+        rt1, rt2, rt3 = st.columns(3)
+        c_ret = CondicoesRetorno(
+            transformadores_ano=rt1.number_input("Transformadores vendidos por ano", min_value=0, value=500, step=50, key="rt_tn"),
+            preco_transformador=rt1.number_input("Preço do transformador (R$)", min_value=0.0, value=108_000.0, step=5_000.0, key="rt_tp"),
+            cubiculos_ano=rt2.number_input("Cubículos vendidos por ano", min_value=0, value=500, step=50, key="rt_cn"),
+            preco_cubiculo=rt2.number_input("Preço do cubículo (R$)", min_value=0.0, value=144_000.0, step=5_000.0, key="rt_cp"),
+            oleo_l_ano=rt3.number_input("Óleo vegetal vendido (L/ano)", min_value=0.0, value=1_000_000.0, step=100_000.0, key="rt_on"),
+            preco_oleo_l=rt3.number_input("Preço do óleo (R$/L)", min_value=0.0, value=25.0, step=1.0, key="rt_op"))
+        linhas_ret = avaliar_retorno(cond_bc, c_tec, c_ret, produtos_ed)
+        df_ret = pd.DataFrame(linhas_ret)
+        df_ret["Lucro"] = [lucro_adotado(l) for l in linhas_ret]
+        graf = df_ret.rename(columns={"Faturamento (R$/ano)": "Faturamento", "Lucro": "Lucro líquido"}).melt(
+            id_vars="Tecnologia", value_vars=["Faturamento", "Lucro líquido"], var_name="Medida", value_name="valor")
+        graf["valor"] /= 1e6
+        fig_ret = px.bar(graf, x="valor", y="Tecnologia", color="Medida", orientation="h", barmode="group", text_auto=".1f",
+                         color_discrete_map={"Faturamento": "#90a4ae", "Lucro líquido": "#2e7d32"})
+        fig_ret.update_yaxes(categoryorder="array", categoryarray=df_ret.iloc[::-1]["Tecnologia"].tolist())
+        fig_ret.update_traces(textposition="outside", textangle=0, textfont_size=12, cliponaxis=False)
+        fig_ret.update_layout(height=760, margin=dict(t=30, b=30, l=10), xaxis_title="R$ milhões por ano", yaxis_title="",
+                              legend_title_text="", legend=dict(orientation="h", y=1.05))
+        st.plotly_chart(fig_ret, use_container_width=True)
+        num_ret = ["Faturamento (R$/ano)", "EBITDA (R$/ano)", "Lucro líquido (R$/ano)", "Margem líquida", "Investimento (R$)", "Retorno (anos)",
+                   "VPL após imposto (R$)", "Margem líquida lá fora", "Lucro com a margem de fora (R$/ano)"]
+        df_ret[num_ret] = df_ret[num_ret].astype(float)
+        fmt_ret = {c: "{:.1%}" if "Margem" in c else "{:.1f}" if "anos" in c else "R$ {:,.0f}" for c in num_ret}
+        st.dataframe(df_ret[["Tecnologia", "Negócio-tipo", "Faturamento (R$/ano)", "Lucro líquido (R$/ano)",
+                             "Lucro com a margem de fora (R$/ano)", "Situação no TRL 9", "Retorno (anos)", "Investimento (R$)", "EBITDA (R$/ano)",
+                             "Margem líquida", "Margem líquida lá fora", "VPL após imposto (R$)", "Referência externa"]]
+                     .style.format(fmt_ret, na_rep="—"), use_container_width=True, hide_index=True)
+        st.caption("Lucro líquido após 34% de IRPJ/CSLL e depreciação, sem juros. Transformador, cubículo e óleo: faltam custos locais, então o "
+                   "gráfico usa a margem publicada fora. Materiais ainda abaixo do TRL 8 usam o OPEX no piso da faixa. "
+                   "“No limite”: dá lucro, mas não rende toda a taxa de desconto. Volumes, preços locais e investimentos são hipóteses.")
+
+        st.markdown("#### 🌍 Margens publicadas por empresas de outros países")
+        st.dataframe(pd.DataFrame([{"Empresa": r.empresa, "País": r.pais, "Margem publicada": f"{r.margem:.1%} ({r.tipo})", "Período": r.periodo,
+                                    "Margem líquida usada": f"{r.liquida:.1%}", "Link": r.link} for r in REFERENCIAS.values()]),
+                     use_container_width=True, hide_index=True, column_config={"Link": st.column_config.LinkColumn("Fonte", display_text="abrir")})
+        st.caption("São empresas maduras e de grande escala, muitas com outros produtos no mesmo resultado. Margem antes do imposto foi "
+                   "convertida com a alíquota brasileira de 34%. Onde a conta local passa muito dessa margem, desconfie da conta local.")
+
+        st.markdown("#### 💶 O mesmo projeto com os preços de energia de outro país")
+        eu1, eu2 = st.columns(2)
+        eur = eu1.number_input("Câmbio do euro (R$/€)", min_value=1.0, value=6.30, step=0.05, key="rt_eur")
+        barata = eu2.number_input("Energia nas horas baratas, Finlândia (€/MWh)", min_value=0.0, value=40.0, step=5.0, key="rt_fi")
+        df_fora = pd.DataFrame(precos_de_fora(eur, barata))[["Tecnologia", "Negócio-tipo", *num_ret[:7], "Situação no TRL 9"]]
+        st.dataframe(df_fora.style.format({c: fmt_ret[c] for c in num_ret[:7]}, na_rep="—"), use_container_width=True, hide_index=True)
+        st.caption("Preços de eletricidade e gás para empresas: Eurostat, 1º semestre de 2026, com impostos. Investimento igual ao de Santa "
+                   "Catarina e imposto brasileiro, para isolar o efeito do preço da energia.")
 
     with sub_pais:
         df_pais = pd.DataFrame(PAISES)

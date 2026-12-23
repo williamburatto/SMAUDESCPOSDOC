@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-Tecnologias de baixo carbono para o setor elétrico, com e sem pirólise, ordenadas pelo tempo até
+Tecnologias de baixo carbono para o setor elétrico, ordenadas pelo tempo até
 operar comercialmente (TRL 9) em Santa Catarina.
 
-  • TECNOLOGIAS: rotas sem pirólise, com conta por projeto-tipo (investimento, resultado anual, carbono evitado);
+  • TECNOLOGIAS: equipamentos e energia, com conta por projeto-tipo (investimento, resultado anual, carbono evitado);
   • fila_trl(): junta essas rotas com os produtos de biochar_products e ordena pelo prazo;
   • PAISES: o que já existe em outros países e o que falta em SC.
 
@@ -120,19 +120,19 @@ def onda(meses: int) -> str:
     return "1ª onda: até 18 meses" if meses <= 18 else "2ª onda: 19 a 24 meses" if meses <= 24 else "3ª onda: 3 anos ou mais"
 
 
-# TRL no mundo das rotas de pirólise, quando já há produto comercial fora do Brasil (ver PAISES)
+# TRL no mundo dos materiais de carbono, quando já há produto comercial fora do Brasil (ver PAISES)
 _TRL_MUNDO = {"Carvão ativado para supercapacitores": 9, "Carbono duro para baterias de sódio": 9,
               "Biocarbono para aciaria e térmicas": 9, "Concreto com biocarvão para obras de energia": 8,
               "Carvão ativado para gases e água": 9, "Biografite para baterias de lítio": 6}
 
 
 def fila_trl() -> list[dict]:
-    """Todas as rotas numa fila só. Pirólise: P&D + 1 ano de implantação, como em biochar_products."""
-    out = [{"Tecnologia": t.nome, "Família": "Sem pirólise", "TRL no mundo": t.trl_mundo, "TRL em SC (hipótese)": t.trl_sc,
+    """Todas as tecnologias numa fila só. Materiais de carbono: P&D + 1 ano de implantação, como em biochar_products."""
+    out = [{"Tecnologia": t.nome, "TRL no mundo": t.trl_mundo, "TRL em SC (hipótese)": t.trl_sc,
             "Meses até operar em SC": t.meses, "Gargalo": t.gargalo, "Quem contatar": t.parceiros} for t in TECNOLOGIAS]
     for p in PRODUTOS:
         if p.nome != SO_CARBONO:
-            out.append({"Tecnologia": p.nome, "Família": "Pirólise", "TRL no mundo": _TRL_MUNDO.get(p.nome, p.trl),
+            out.append({"Tecnologia": p.nome, "TRL no mundo": _TRL_MUNDO.get(p.nome, p.trl),
                         "TRL em SC (hipótese)": p.trl, "Meses até operar em SC": (p.anos_pd + 1) * 12,
                         "Gargalo": p.alerta, "Quem contatar": p.clientes})
     for o in out:
