@@ -28,6 +28,11 @@ from carbon_removal import SETORES, DadosRemocao, PESOS_PADRAO, avaliar_rotas, p
 from dmrv import (PARAMETROS, FONTES, FPERM_POR_TEMPERATURA, novo_registro, verificar_cadeia, exportar_livro,
                   importar_livro, importar_tabela, importar_clp, calcular, controle_qualidade, dados_exemplo,
                   relatorio_verificador)
+from biochar_products import (PRODUTOS as PRODUTOS_BC, MATERIAS_PRIMAS, RADAR, ETAPAS, FONTES_INOVACAO, SO_CARBONO,
+                              Condicoes as CondicoesBC, avaliar_todos, melhor_combinacao, com_parametros,
+                              energia_supercapacitor)
+from tecnologias_eletrico import (TECNOLOGIAS, PAISES, CondicoesTec, avaliar_tecnologia, fila_trl,
+                                  FATOR_REDE_COMPARACAO)
 from funding import Projeto, avaliar_fontes, estrutura_capital, teaser_html
 from datetime import date
 from decarb_module import custo_conformidade_sbce, CO2_POR_T_BIOCARVAO, FPERM_BIOCARVAO
@@ -70,6 +75,7 @@ T_dict = {
         "tab_consortium": "🤝 Consórcio Indústria-Cooperativa",
         "tab_calculator": "🏭 Calculadora Industrial",
         "tab_removal": "🪨 Remoção de Carbono",
+        "tab_products": "⚡ Tecnologias para o Setor Elétrico",
         "tab_dmrv": "📡 dMRV",
         "tab_funding": "💼 Financiamento e Investidores",
         "tab_markets": "🌐 Mercados Regionais",
@@ -114,6 +120,7 @@ T_dict = {
         "tab_consortium": "🤝 Industry-Cooperative Consortium",
         "tab_calculator": "🏭 Industrial Calculator",
         "tab_removal": "🪨 Carbon Removal",
+        "tab_products": "⚡ Power Sector Technologies",
         "tab_dmrv": "📡 dMRV",
         "tab_funding": "💼 Funding & Investors",
         "tab_markets": "🌐 Regional Markets",
@@ -158,6 +165,7 @@ T_dict = {
         "tab_consortium": "🤝 Consorcio Industria-Cooperativa",
         "tab_calculator": "🏭 Calculadora Industrial",
         "tab_removal": "🪨 Remoción de Carbono",
+        "tab_products": "⚡ Tecnologías para el Sector Eléctrico",
         "tab_dmrv": "📡 dMRV",
         "tab_funding": "💼 Financiamiento e Inversores",
         "tab_markets": "🌐 Mercados Regionales",
@@ -472,7 +480,7 @@ df_sc_potentials = calculate_potentials(df_sc, collect_rate=collect_rate)
 
 # Layout de Abas principais (Multilingue)
 (tab_dashboard, tab_mapping, tab_historical, tab_siting, tab_logistics, tab_mas, 
- tab_sbce, tab_advantages, tab_financing, tab_consortium, tab_pyrolysis, tab_calculator, tab_removal, tab_dmrv, tab_funding, tab_markets,
+ tab_sbce, tab_advantages, tab_financing, tab_consortium, tab_pyrolysis, tab_calculator, tab_removal, tab_products, tab_dmrv, tab_funding, tab_markets,
  tab_articles) = st.tabs([
     _("tab_dashboard"), 
     _("tab_mapping"), 
@@ -487,6 +495,7 @@ df_sc_potentials = calculate_potentials(df_sc, collect_rate=collect_rate)
     _("tab_pyrolysis"),
     _("tab_calculator"), 
     _("tab_removal"),
+    _("tab_products"),
     _("tab_dmrv"),
     _("tab_funding"),
     _("tab_markets"),
@@ -2796,6 +2805,182 @@ with tab_removal:
                "(estudo técnico-econômico de 2026). Potenciais de intemperismo e mineralização são ordens de grandeza: "
                "confirme com medição de campo. Edite os pesos para refletir as prioridades da empresa.")
 
+
+with tab_products:
+    st.header("⚡ Tecnologias de Baixo Carbono para o Setor Elétrico")
+    st.markdown("""
+    Reúne rotas **com e sem pirólise** e coloca na frente as que podem operar antes em Santa Catarina. Depois mostra a
+    conta de cada uma e o que já funciona em outros países.
+    """)
+    sub_fila, sub_sem, sub_pir, sub_pais = st.tabs(["🏁 Quem chega antes ao TRL 9", "🌱 Sem pirólise", "🔥 Com pirólise",
+                                                    "🌍 Outros países"])
+
+    with sub_fila:
+        df_fila = pd.DataFrame(fila_trl())
+        fig_fila = px.bar(df_fila.iloc[::-1], x="Meses até operar em SC", y="Tecnologia", color="Família", orientation="h",
+                          text="Meses até operar em SC", color_discrete_map={"Sem pirólise": "#1565c0", "Pirólise": "#a8480f"})
+        fig_fila.update_yaxes(categoryorder="array", categoryarray=df_fila.iloc[::-1]["Tecnologia"].tolist())
+        fig_fila.update_layout(height=560, margin=dict(t=10, b=30, l=10), yaxis_title="", legend_title_text="")
+        st.plotly_chart(fig_fila, use_container_width=True)
+        familia = st.multiselect("Família", ["Sem pirólise", "Pirólise"], default=["Sem pirólise", "Pirólise"], key="tec_fam")
+        st.dataframe(df_fila[df_fila["Família"].isin(familia)][["Onda", "Tecnologia", "Família", "TRL no mundo", "TRL em SC (hipótese)",
+                     "Meses até operar em SC", "Gargalo", "Quem contatar"]], use_container_width=True, hide_index=True)
+        st.caption("Prazos e TRL em SC são hipóteses de planejamento. TRL alto no mundo encurta o caminho, mas não elimina "
+                   "homologação, fornecedor local e contrato. Chegar antes também não garante retorno: veja as contas ao lado.")
+
+    with sub_sem:
+        ts1, ts2, ts3, ts4 = st.columns(4)
+        c_tec = CondicoesTec(
+            preco_energia=ts1.number_input("Energia evitada (R$/MWh)", min_value=0.0, value=450.0, step=10.0, key="tec_pe"),
+            preco_energia_sobra=ts2.number_input("Energia em horas de sobra (R$/MWh)", min_value=0.0, value=250.0, step=10.0, key="tec_ps"),
+            preco_gas_gj=ts3.number_input("Gás substituído (R$/GJ)", min_value=0.0, value=85.0, step=5.0, key="tec_pg"),
+            taxa=premissas.taxa_desconto, fator_rede=premissas.fator_rede)
+        f_comp = ts4.number_input("Rede para comparar (tCO2/MWh)", min_value=0.0, value=FATOR_REDE_COMPARACAO, step=0.05, key="tec_fc",
+                                  help="0,405 é o valor da Itália em um estudo europeu sobre ORC.")
+        df_tec = pd.DataFrame([avaliar_tecnologia(t, c_tec, f_comp) for t in TECNOLOGIAS])
+        num = ["Investimento (R$)", "Resultado anual (R$)", "Payback (anos)", "VPL (R$)", "Carbono evitado no Brasil (tCO2e/ano)",
+               "Carbono evitado na rede comparada (tCO2e/ano)", "Custo do carbono (R$/tCO2e)"]
+        df_tec[num] = df_tec[num].astype(float)
+        st.dataframe(df_tec[["Tecnologia", "Projeto-tipo", *num, "Fonte"]].style.format({
+            "Investimento (R$)": "R$ {:,.0f}", "Resultado anual (R$)": "R$ {:,.0f}", "Payback (anos)": "{:.1f}", "VPL (R$)": "R$ {:,.0f}",
+            "Carbono evitado no Brasil (tCO2e/ano)": "{:,.0f}", "Carbono evitado na rede comparada (tCO2e/ano)": "{:,.0f}",
+            "Custo do carbono (R$/tCO2e)": "R$ {:,.0f}"}, na_rep="—"), use_container_width=True, hide_index=True)
+        st.info("**Por que a rede importa:** a eletricidade brasileira emite pouco. Poupar energia aqui rende dinheiro e quase nenhum "
+                "carbono; numa rede mais suja, o mesmo projeto evita cerca de dez vezes mais. Já trocar gás por eletricidade "
+                "evita carbono no Brasil e pode aumentar a emissão onde a rede é suja.")
+        st.caption("Custo do carbono negativo: o projeto se paga sozinho. O biometano conta só o gás fóssil substituído; o metano que "
+                   "deixa de sair das lagoas seria um ganho adicional, a medir. Investimentos, preços e horas são hipóteses, salvo fonte citada.")
+
+    with sub_pir:
+        st.warning("Pré-viabilidade. Preços têm fonte pública quando indicado; CAPEX, OPEX, rendimentos, TRL e chance técnica "
+                   "são hipóteses. Troque pelos seus ensaios e cotações na tabela de parâmetros antes de decidir.")
+
+        bc_regional = sum(p.biochar_generated_t for p in engine.plants)
+        pc1, pc2, pc3 = st.columns(3)
+        with pc1:
+            bp_qtd = st.number_input("Biocarvão destinado a produtos (t/ano)", min_value=100.0, value=3000.0, step=500.0, key="bp_qtd",
+                                     help=f"Própria: {bc_proprio:,.0f} t/ano. Produção simulada das usinas regionais: {bc_regional:,.0f} t/ano.")
+            bp_mat = st.selectbox("Matéria-prima predominante", list(MATERIAS_PRIMAS), key="bp_mat",
+                                  help="Define o teor de cinza. Cinza alta (casca de arroz) prejudica eletrodos e carvão ativado.")
+        with pc2:
+            bp_custo = st.number_input("Custo do biocarvão (R$/t)", min_value=0.0, value=1200.0, step=100.0, key="bp_custo")
+            bp_rem = st.number_input("Preço da remoção (US$/tCO2)", min_value=0.0, value=150.0, step=10.0, key="bp_rem")
+        with pc3:
+            bp_orc = st.number_input("Orçamento de P&D + fábrica (R$ milhões)", min_value=0.0, value=40.0, step=5.0, key="bp_orc") * 1e6
+            bp_sub = st.slider("P&D pago com recurso não reembolsável (%)", 0, 90, 33, key="bp_sub") / 100
+        if bp_qtd > bc_proprio + bc_regional:
+            st.error(f"A quantidade supera o biocarvão próprio mais o regional ({bc_proprio + bc_regional:,.0f} t/ano).")
+
+        with st.expander("🔧 Parâmetros de cada produto (edite com seus ensaios e cotações)"):
+            base_ed = pd.DataFrame([{"Produto": p.nome, "Preço (US$/t)": float(p.preco[1]), "Rendimento (t/t biocarvão)": float(p.rendimento[1]),
+                                     "OPEX (US$/t)": float(p.opex[1]), "CAPEX de referência (US$ mi)": p.capex_ref / 1e6,
+                                     "Capacidade de referência (t/ano)": float(p.cap_ref), "Mercado máximo (t/ano)": float(p.mercado_t)}
+                                    for p in PRODUTOS_BC])
+            ed = st.data_editor(base_ed, hide_index=True, use_container_width=True, disabled=["Produto"], key="bp_editor")
+            st.caption("Na rota de carbono o preço vem do campo acima. O câmbio é o da aba 🪨 "
+                       f"(R$ {cambio:.2f}/US$). Mudar um valor central desloca a faixa de incerteza na mesma proporção.")
+
+        def _faixa(t, novo):
+            return tuple(v * novo / t[1] for v in t) if t[1] else t
+
+        produtos_ed = []
+        for p, (_i, l) in zip(PRODUTOS_BC, ed.iterrows()):
+            l = l.where(l.notna(), base_ed.loc[_i])
+            produtos_ed.append(com_parametros(
+                p, preco=_faixa(p.preco, l["Preço (US$/t)"]), opex=_faixa(p.opex, l["OPEX (US$/t)"]),
+                rendimento=_faixa(p.rendimento, max(l["Rendimento (t/t biocarvão)"], 0.01)),
+                capex_ref=max(l["CAPEX de referência (US$ mi)"], 0.0) * 1e6, cap_ref=max(l["Capacidade de referência (t/ano)"], 1.0),
+                mercado_t=max(l["Mercado máximo (t/ano)"], 1.0)))
+        cond_bc = CondicoesBC(biocarvao_t=bp_qtd, custo_biocarvao_brl=bp_custo, preco_remocao_usd=bp_rem, cambio=cambio,
+                              taxa=premissas.taxa_desconto, subvencao_pd=bp_sub, cinza=MATERIAS_PRIMAS[bp_mat])
+        aval_bc = avaliar_todos(cond_bc, produtos_ed)
+        df_bc = pd.DataFrame(aval_bc)
+        COL_VAL = "Valor que a rota paga por t de biocarvão (R$)"
+
+        st.markdown("#### 🏅 Quanto cada rota consegue pagar pela tonelada de biocarvão")
+        df_bc["Situação"] = np.where(df_bc[COL_VAL] >= bp_custo, "Cobre o custo", "Não cobre o custo")
+        df_bc["_barra"] = df_bc[COL_VAL].clip(lower=-1500)      # rotas muito negativas estourariam a escala; o rótulo traz o valor real
+        fig_bc = px.bar(df_bc.iloc[::-1], x="_barra", y="Produto", orientation="h", color="Situação",
+                        text=df_bc.iloc[::-1][COL_VAL].map(lambda v: f"R$ {v:,.0f}"),
+                        color_discrete_map={"Cobre o custo": "#2e7d32", "Não cobre o custo": "#b0bec5"})
+        fig_bc.add_vline(x=bp_custo, line_dash="dash", line_color="#37474f", annotation_text="custo do biocarvão")
+        fig_bc.update_layout(height=420, margin=dict(t=30, b=30, l=10), xaxis_title="R$ por tonelada de biocarvão", yaxis_title="",
+                             legend_title_text="")
+        fig_bc.update_yaxes(categoryorder="array", categoryarray=df_bc.iloc[::-1]["Produto"].tolist())
+        st.plotly_chart(fig_bc, use_container_width=True)
+        st.caption("Valor negativo: a rota perde dinheiro mesmo com biocarvão de graça. Barras cortadas em −R$ 1.500; o rótulo mostra o valor real.")
+        _viaveis = df_bc[df_bc["Situação"] == "Cobre o custo"]["Produto"].tolist()
+        if _viaveis:
+            st.success("Com estes dados, cobrem o custo do biocarvão e a taxa de desconto: **" + "; ".join(_viaveis) + "**.")
+        else:
+            st.info(f"Com estes dados nenhuma rota rende {premissas.taxa_desconto:.0%} ao ano. A mais próxima é "
+                    f"**{df_bc.iloc[0]['Produto']}**. Veja abaixo o preço mínimo a negociar ou reduza o custo do biocarvão.")
+
+        st.dataframe(df_bc[["Produto", "TRL", "Uso no setor elétrico", "Produção (t/ano)", "CAPEX (R$)", "P&D líquido (R$)", "VPL (R$)", "TIR",
+                            "Payback (ano)", "Preço base (US$/t)", "Preço mínimo (US$/t)", "Unidade do preço", "Chance de VPL > 0",
+                            "Chance técnica (hipótese)", "Remoção mantida (tCO2/ano)"]].style.format({
+            "Produção (t/ano)": "{:,.0f}", "CAPEX (R$)": "R$ {:,.0f}", "P&D líquido (R$)": "R$ {:,.0f}", "VPL (R$)": "R$ {:,.0f}",
+            "TIR": "{:.1%}", "Payback (ano)": "{:.0f}", "Preço base (US$/t)": "{:,.0f}", "Preço mínimo (US$/t)": "{:,.0f}", "Chance de VPL > 0": "{:.0%}",
+            "Chance técnica (hipótese)": "{:.0%}", "Remoção mantida (tCO2/ano)": "{:,.0f}"}, na_rep="—"),
+            use_container_width=True, hide_index=True)
+        st.caption("Preço mínimo: o que zera o VPL. Chance de VPL > 0: 4.000 sorteios de preço, rendimento, OPEX e CAPEX, supondo que a "
+                   "tecnologia funcione. A chance técnica é tratada à parte. Valores antes do imposto de renda.")
+
+        st.markdown("#### 🧮 Combinação sugerida dentro do orçamento")
+        mix = melhor_combinacao(cond_bc, bp_orc, produtos_ed)
+        if mix["itens"]:
+            st.dataframe(pd.DataFrame(mix["itens"]).style.format({"Biocarvão (t/ano)": "{:,.0f}", "Investimento (R$)": "R$ {:,.0f}",
+                         "VPL ajustado ao risco (R$)": "R$ {:,.0f}"}), use_container_width=True, hide_index=True)
+            mx1, mx2, mx3 = st.columns(3)
+            mx1.metric("Investimento total", f"R$ {mix['investimento'] / 1e6:,.1f} mi")
+            mx2.metric("VPL ajustado ao risco", f"R$ {mix['vpl_risco'] / 1e6:,.1f} mi")
+            mx3.metric("Remoção que deixa de ser vendida", f"{mix['remocao_desviada_t']:,.0f} tCO2/ano")
+        else:
+            st.info("Nenhuma combinação gera valor com estes parâmetros. O próximo passo é baixar o custo do biocarvão, fechar "
+                    "preço com um comprador ou obter recurso não reembolsável, e não construir a fábrica.")
+        st.warning("Biocarvão que vira produto não pode ser contado como remoção, exceto no concreto, onde o carbono fica preso. Se usar esta aba, desconte a mesma quantidade do "
+                   "plano da aba 🪨, que continua supondo todo o biocarvão disponível.")
+
+        st.markdown("#### 🔎 Ficha da rota")
+        sel_bc = st.selectbox("Produto", df_bc["Produto"].tolist(), key="bp_sel")
+        fic = next(r for r in aval_bc if r["Produto"] == sel_bc)
+        fc1, fc2 = st.columns([1, 1.3])
+        with fc1:
+            st.markdown(f"- **Processo:** {fic['Processo']}\n- **Quem compra:** {fic['Clientes']}\n- **Fonte dos dados:** {fic['Fonte']}\n"
+                        f"- **Cuidado:** {fic['Alerta']}\n- **Faixa do VPL (P10–P90):** R$ {fic['P10 (R$)'] / 1e6:,.1f} a "
+                        f"{fic['P90 (R$)'] / 1e6:,.1f} mi".replace("US$", "US\\$").replace("R$", "R\\$"))
+        with fc2:
+            ac = np.cumsum(fic["_fluxo"]) / 1e6
+            fig_fl = px.line(x=list(range(len(ac))), y=ac, markers=True, labels={"x": "Ano", "y": "Caixa acumulado (R$ mi)"})
+            fig_fl.add_hline(y=0, line_color="#90a4ae")
+            fig_fl.update_layout(height=300, margin=dict(t=10, b=30))
+            st.plotly_chart(fig_fl, use_container_width=True)
+
+        st.markdown("#### 🔋 Do ensaio ao supercapacitor")
+        s1, s2, s3, s4 = st.columns(4)
+        cap_e = s1.number_input("Capacitância de um eletrodo (F/g)", min_value=1.0, value=150.0, step=10.0, key="bp_cap",
+                                help="150,8 F/g foi medido com carbono de casca de arroz em KOH (Polymers, 2021).")
+        ten = s2.number_input("Tensão da célula (V)", min_value=0.5, max_value=4.0, value=1.0, step=0.1, key="bp_v",
+                              help="Cerca de 1 V em eletrólito aquoso e 2,7 V em orgânico. A capacitância muda com o eletrólito: meça no mesmo.")
+        mas = s3.number_input("Carvão ativado (kg)", min_value=1.0, value=1000.0, step=100.0, key="bp_m")
+        en = energia_supercapacitor(cap_e, ten, mas)
+        s4.metric("Energia armazenada", f"{en['energia_kwh']:,.1f} kWh", f"{en['wh_por_kg_ativo']:.1f} Wh/kg de carvão ativado", delta_color="off")
+        st.caption("Supercapacitor entrega potência por segundos e aguenta muitos ciclos; não substitui bateria de várias horas.")
+
+        st.markdown("#### 🧪 Investimento em inovação por etapas")
+        st.dataframe(pd.DataFrame(ETAPAS), use_container_width=True, hide_index=True)
+        ic1, ic2 = st.columns(2)
+        ic1.markdown("**Quem pode financiar**")
+        ic1.dataframe(pd.DataFrame(FONTES_INOVACAO), use_container_width=True, hide_index=True)
+        ic2.markdown("**Radar: tecnologias ainda sem conta econômica**")
+        ic2.dataframe(pd.DataFrame(RADAR), use_container_width=True, hide_index=True)
+
+    with sub_pais:
+        df_pais = pd.DataFrame(PAISES)
+        st.dataframe(df_pais, use_container_width=True, hide_index=True,
+                     column_config={"Link": st.column_config.LinkColumn("Fonte", display_text="abrir")})
+        st.caption("Levantamento de dezembro de 2026, não exaustivo. “Comercial” quer dizer vendido ou em operação; não prova que dá "
+                   "lucro nem que as mesmas condições existem em Santa Catarina.")
 
 with tab_dmrv:
     st.header("📡 dMRV — Medir, Relatar e Verificar o que foi Realizado")

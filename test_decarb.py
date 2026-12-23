@@ -164,3 +164,45 @@ def test_financiamento_aderencia_e_estrutura():
     assert "rota de remoção" in fontes["Pré-venda de créditos de remoção (offtake)"]["O que falta"]
     cap = estrutura_capital(p, 0.15)
     assert abs(sum(f["Valor (R$)"] for f in cap["faixas"]) - 10e6) < 1
+
+
+# ---------------------------------------------------------------- produtos do biocarvão
+def test_produtos_preco_minimo_zera_vpl_e_fluxo_confere():
+    from biochar_products import PRODUTOS, Condicoes, avaliar, com_parametros
+    c = Condicoes(cinza=0.12)
+    for p in PRODUTOS:
+        r = avaliar(p, c, simulacoes=0)
+        vpl_fluxo = sum(v / (1 + c.taxa) ** t for t, v in enumerate(r["_fluxo"]))
+        assert abs(vpl_fluxo - r["VPL (R$)"]) < 1.0                      # fluxo anual e fórmula fechada coincidem
+        if p.so_credito:
+            r2 = avaliar(p, Condicoes(cinza=0.12, preco_remocao_usd=r["Preço mínimo (US$/t)"]), simulacoes=0)
+        else:
+            r2 = avaliar(com_parametros(p, preco=(p.preco[0], r["Preço mínimo (US$/t)"], p.preco[2])), c, simulacoes=0)
+        assert abs(r2["VPL (R$)"]) < 1.0
+        c3 = Condicoes(cinza=0.12, custo_biocarvao_brl=r["Valor que a rota paga por t de biocarvão (R$)"])
+        assert abs(avaliar(p, c3, simulacoes=0)["VPL (R$)"]) < 1.0
+
+
+def test_so_solo_e_concreto_geram_remocao_e_combinacao_respeita_limites():
+    from biochar_products import SO_CARBONO, Condicoes, avaliar_todos, melhor_combinacao
+    c = Condicoes(custo_biocarvao_brl=300, cinza=0.12)
+    assert all((r["Remoção mantida (tCO2/ano)"] > 0) == (r["Produto"] == SO_CARBONO or r["Produto"].startswith("Concreto")) for r in avaliar_todos(c, simulacoes=0))
+    m = melhor_combinacao(c, 20e6)
+    assert m["itens"] and m["investimento"] <= 20e6
+    assert sum(i["Biocarvão (t/ano)"] for i in m["itens"]) <= c.biocarvao_t + 1e-6
+
+
+# ---------------------------------------------------------------- tecnologias do setor elétrico (com e sem pirólise)
+def test_fila_trl_e_carbono_das_tecnologias():
+    from tecnologias_eletrico import PAISES, TECNOLOGIAS, CondicoesTec, avaliar_tecnologia, fila_trl
+    fila = fila_trl()
+    meses = [f["Meses até operar em SC"] for f in fila]
+    assert meses == sorted(meses) and {f["Família"] for f in fila} == {"Pirólise", "Sem pirólise"}
+    av = {t.nome: avaliar_tecnologia(t, CondicoesTec()) for t in TECNOLOGIAS}
+    orc = av["Calor residual em eletricidade (ORC)"]
+    assert abs(orc["Carbono evitado no Brasil (tCO2e/ano)"] - 7000 * 0.0385) < 1e-6
+    bio = av["Biometano de dejetos suínos"]
+    assert abs(bio["Carbono evitado no Brasil (tCO2e/ano)"] - 16000 * 330 * 0.0345 * 0.0561) < 1e-6
+    nomes = {f["Tecnologia"] for f in fila} | {"Eletricidade e calor com biocarvão como coproduto",
+                                              "Adsorvente para regenerar óleo de transformador"}
+    assert all(p["Produto"] in nomes and p["Link"].startswith("https://") for p in PAISES)
